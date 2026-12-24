@@ -1,0 +1,66 @@
+name: Build and check the downloads
+# Shared by the tests and the release, so what is released is what was checked.
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each kind of Mac builds on its own kind of machine, because the speech engine is installed for the machine it runs on.
+        include:
+          - os: macos-latest
+            args: --mac dmg --arm64
+            name: mac-apple-silicon
+            app: dist/mac-arm64/BuildrCalls.app/Contents/MacOS/BuildrCalls
+          - os: macos-15-intel
+            args: --mac dmg --x64
+            name: mac-intel
+            app: dist/mac/BuildrCalls.app/Contents/MacOS/BuildrCalls
+          - os: windows-latest
+            args: --win zip --x64
+            name: windows
+            app: dist/win-unpacked/BuildrCalls.exe
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Drive the app, and transcribe real speech
+        run: npm run test:e2e
+        env:
+          BUILDRCALLS_SPEECH: download
+      - run: npx electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # The Mac app is sealed without a certificate, which macOS needs before it will open it. The builder skips that
+          # on pull requests to protect certificates; there are none here.
+          CSC_FOR_PULL_REQUEST: 'true'
+      - name: Check the Mac app is intact
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 dist/mac*/BuildrCalls.app
+      - name: Start the packaged app
+        timeout-minutes: 3
+        run: |
+          "${{ matrix.app }}" --smoke 2>&1 | tee smoke.txt
+          grep -q "SMOKE OK" smoke.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BuildrCalls-${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
