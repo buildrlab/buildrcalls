@@ -1,56 +1,78 @@
 {
-  "name": "callkeeper",
-  "version": "0.1.1",
-  "description": "BuildrCalls by BuildrLab: call planning and local transcription",
-  "main": "main.js",
+  "name": "buildrcalls",
+  "productName": "BuildrCalls",
+  "version": "1.0.0",
+  "description": "BuildrCalls by BuildrLab: records the calls you can't make, then writes them up",
+  "author": "BuildrLab",
+  "license": "MIT",
+  "repository": "github:buildrlab/buildrcalls",
+  "main": "src/main/main.js",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "start": "electron .",
-    "test": "node --test",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.test.js\"",
     "dist:mac": "electron-builder --mac dmg",
-    "dist:win": "electron-builder --win nsis"
+    "dist:win": "electron-builder --win zip"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "chrono-node": "^2.10.3",
+    "ical.js": "^2.2.1"
+  },
+  "optionalDependencies": {
+    "@fugood/node-whisper-darwin-arm64": "1.1.3",
+    "@fugood/node-whisper-darwin-x64": "1.1.3",
+    "@fugood/node-whisper-linux-x64": "1.1.3",
+    "@fugood/node-whisper-win32-x64": "1.1.3"
   },
   "devDependencies": {
-    "electron": "^37.0.0",
-    "electron-builder": "^26.18.0"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.63.0"
   },
-  "productName": "BuildrCalls",
   "build": {
     "appId": "com.buildrlab.buildrcalls",
     "productName": "BuildrCalls",
     "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "files": [
-      "index.html",
-      "styles.css",
-      "renderer.js",
-      "preload.js",
-      "main.js",
-      "transcription.js",
-      "buildrlab-logo.svg",
+      "src/**/*",
       "package.json",
-      "scheduling.js",
-      "recording-store.js"
+      "LICENSE",
+      "!node_modules/@anthropic-ai/sdk/src/**",
+      "!**/*.d.{ts,mts,cts}",
+      "!**/*.map"
     ],
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "mac": {
       "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
       "target": [
         "dmg"
       ],
+      "minimumSystemVersion": "13.0",
+      "identity": "-",
+      "hardenedRuntime": false,
       "extendInfo": {
-        "NSAudioCaptureUsageDescription": "BuildrCalls records call audio with your permission."
+        "NSAudioCaptureUsageDescription": "BuildrCalls records the sound of calls you schedule, when you choose to record your whole screen.",
+        "NSMicrophoneUsageDescription": "BuildrCalls uses the microphone only if you choose to include your own voice in a recording, or allow it in a call window.",
+        "NSCameraUsageDescription": "BuildrCalls uses the camera only if you allow it in a call window."
       }
     },
     "win": {
+      "icon": "build/icon.png",
       "target": [
-        "nsis"
+        "zip"
       ],
       "signAndEditExecutable": false
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
     }
   }
 }
