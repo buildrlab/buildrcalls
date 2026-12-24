@@ -1,6 +1,7 @@
 'use strict';
 // Starts the real app against a pretend call and a pretend Claude, both on this computer.
 const http = require('node:http');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,10 +48,18 @@ async function launch(dir, base, data) {
   return { app, page, service, saved, problems, user, videos };
 }
 async function until(check, ms = 30000, what = 'condition') { const end = Date.now() + ms; for (;;) { const v = await check(); if (v) return v; if (Date.now() > end) throw Error(`Timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 200)); } }
-// The strength of one note in a sound file (the Goertzel method).
+// How strong one note is in a sound file, a tenth of a second at a time (the Goertzel method). Returns the typical
+// strength, and the share of the file in which the note is clearly there, so gaps in the sound show up as gaps.
 function note(file, hz) {
-  const wav = fs.readFileSync(file).subarray(44), n = Math.min(32000, wav.length / 2 - 16000), k = 2 * Math.cos(2 * Math.PI * hz / 16000); let a = 0, b = 0;
-  for (let i = 0; i < n; i++) { const v = wav.readInt16LE((i + 16000) * 2) / 32768 + k * a - b; b = a; a = v; }
-  return Math.sqrt(a * a + b * b - k * a * b) / n * 2;
+  const wav = fs.readFileSync(file).subarray(44), size = 1600, k = 2 * Math.cos(2 * Math.PI * hz / 16000), levels = [];
+  for (let at = 16000; at + size <= wav.length / 2; at += size) {
+    let a = 0, b = 0;
+    for (let i = 0; i < size; i++) { const v = wav.readInt16LE((at + i) * 2) / 32768 + k * a - b; b = a; a = v; }
+    levels.push(Math.sqrt(Math.max(0, a * a + b * b - k * a * b)) / size * 2);
+  }
+  const strength = [...levels].sort((x, y) => x - y)[Math.floor(levels.length / 2)] || 0;
+  return { strength, present: levels.filter(l => l > strength / 2).length / levels.length };
 }
-module.exports = { SPEECH, servers, tempDir, launch, until, note };
+// Ends every process of the app at once, as a power cut would. On Windows, killing one leaves the others briefly alive.
+function crash(child) { if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F']); else child.kill('SIGKILL'); }
+module.exports = { crash, SPEECH, servers, tempDir, launch, until, note };

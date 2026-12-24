@@ -7,7 +7,7 @@ export function recording(root, id, startAt) {
   const get = () => app.state.calls.find(c => c.id === id);
   let call = get(), data = { transcript: null, summary: null }, segments = [], rows = [], current = -1, notesTimer = null, loaded = false;
   if (!call?.file) { app.go('library'); return {}; }
-  const player = h('video', { controls: true, preload: 'metadata', src: call.videoRemoved ? null : `buildrcalls://app/media/${id}` }, call.transcribed && h('track', { kind: 'captions', label: 'Captions', src: `buildrcalls://app/captions/${id}` })), marks = h('div', { class: 'marks' }), top = h('div', {}), panel = h('div', { class: 'panel', role: 'tabpanel' });
+  const player = h('video', { controls: true, preload: 'metadata', src: call.videoRemoved ? null : `buildrcalls://app/media/${id}` }), marks = h('div', { class: 'marks' }), top = h('div', {}), panel = h('div', { class: 'panel', role: 'tabpanel' });
   player.playbackRate = speed;
   const jump = (at, play = true) => { player.currentTime = Math.max(0, at); if (play) player.play().catch(() => {}); };
   const seek = (_id, at) => jump(at);
@@ -82,7 +82,13 @@ export function recording(root, id, startAt) {
     rows[i].classList.add('now');
     if (!player.paused && Date.now() - handsOff > 5000 && !rows[i].hidden) panel.scrollTo({ top: rows[i].offsetTop - panel.clientHeight / 3, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
-  async function load() { data = await request('details', id).catch(e => { toast(e.message, 'error'); return data; }); segments = data.transcript?.segments || []; loaded = true; draw(); drawMarks(); }
+  async function load() { data = await request('details', id).catch(e => { toast(e.message, 'error'); return data; }); segments = data.transcript?.segments || []; loaded = true; draw(); drawMarks(); drawCaptions(); }
+  // Added once the transcript is there, which may be while this page is open, and again if it is remade.
+  function drawCaptions() {
+    const showing = player.textTracks[0]?.mode === 'showing';
+    player.replaceChildren(...(segments.length ? [h('track', { kind: 'captions', label: 'Captions', src: `buildrcalls://app/captions/${id}?${Date.now()}` })] : []));
+    if (showing && player.textTracks[0]) player.textTracks[0].mode = 'showing';
+  }
   const keys = event => {
     if (event.target.closest('input,textarea,select,button,dialog,video') || event.metaKey || event.ctrlKey || event.altKey) return;
     const move = { ArrowLeft: -10, ArrowRight: 10 }[event.key];

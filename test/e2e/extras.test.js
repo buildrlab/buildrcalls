@@ -23,10 +23,14 @@ test('slides are kept beside the recording and jump to their moment', async () =
   await until(() => service(s => s.recorder.status().deck?.seconds > 24), 45000, 'three slides, then the first again'); await service(s => s.recorder.stop('deck'));
   const call = await until(() => service(s => s.call('deck').status === 'complete' && s.call('deck')), 20000, 'the recording');
   assert.equal(call.slides.length, 3, `slides at ${call.slides}`); assert.ok(fs.existsSync(path.join(path.dirname(call.file), path.basename(call.file, '.webm') + ' slides', `${call.slides[1]}.jpg`)));
+  // The page is already open when the transcript arrives, and the captions have to appear on it.
+  await page.getByRole('button', { name: 'Library' }).click(); await page.locator('.item.recording', { hasText: 'Deck' }).click();
   await service(s => s.useTranscript(s.call('deck'), { segments: [{ start: 1, end: 3, text: 'Welcome to pricing.' }] }));
-  await page.getByRole('button', { name: 'Library' }).click(); await page.locator('.item.recording', { hasText: 'Deck' }).click(); await page.getByRole('tab', { name: 'Slides' }).click();
+  await page.getByRole('tab', { name: 'Slides' }).click();
+  await page.locator('.slides').scrollIntoViewIfNeeded();
   await until(() => page.evaluate(() => { const i = [...document.querySelectorAll('.slides img')]; return i.length === 3 && i.every(x => x.naturalWidth > 600); }), 8000, 'the pictures');
   await page.locator('.slides button').nth(2).click(); await until(() => page.evaluate(() => document.querySelector('video').currentTime), 5000, 'the jump'); assert.ok(await page.evaluate(() => document.querySelector('video').currentTime) >= call.slides[2] - 1);
+  await until(() => page.evaluate(() => document.querySelector('video').textTracks.length === 1), 5000, 'the captions');
   const words = await page.evaluate(async () => { const t = document.querySelector('video').textTracks[0]; t.mode = 'showing'; for (let i = 0; i < 40 && !t.cues?.length; i++) await new Promise(r => setTimeout(r, 100)); return t.cues[0].text; }); assert.equal(words, 'Welcome to pricing.');
 });
 test('old videos go to the bin only when asked, and only once transcribed', async () => {

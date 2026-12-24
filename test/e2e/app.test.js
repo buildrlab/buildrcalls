@@ -3,7 +3,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { servers, tempDir, launch, until, note } = require('./harness');
+const { servers, tempDir, launch, until, note, crash } = require('./harness');
 const WRITE_UP = { headline: 'Raise the price before spending more on ads.', summary: 'The host went through pricing.\n\nThen questions.', keyPoints: [{ text: 'Aim for a 60% margin', at: '0:02' }], actions: [{ text: 'Test a higher price', owner: '', due: 'by Friday', at: '0:03' }], chapters: [{ title: 'Pricing', at: '0:00' }, { title: 'Questions', at: '0:03' }] };
 const SEGMENTS = [{ start: 0, end: 2, text: 'Welcome everyone, today is about pricing.' }, { start: 2, end: 3, text: 'Aim for a sixty percent margin.' }, { start: 3, end: 4, text: 'Test a higher price by Friday.' }];
 let web, dir, run;
@@ -30,8 +30,10 @@ test('two overlapping calls open and record by themselves, each with only its ow
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
   const one = path.join(user, 'in-progress/one.wav'), two = path.join(user, 'in-progress/two.wav');
-  assert.ok(note(one, 440) > 0.1 && note(one, 1000) < 0.005, `one: ${note(one, 440)} ${note(one, 1000)}`);
-  assert.ok(note(two, 1000) > 0.1 && note(two, 440) < 0.005, `two: ${note(two, 1000)} ${note(two, 440)}`);
+  for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440]]) {
+    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`;
+    assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found); assert.ok(mine.present > 0.9, found);
+  }
 });
 test('the recording plays, has a length and can be moved around in', async () => {
   const { page } = run;
@@ -72,7 +74,7 @@ test('after a crash the recording is rescued and the call carries on', async () 
   const { service } = run;
   await service((s, c) => { s.data.calls.push(c); s.changed(); }, call('three', { start: new Date().toISOString() }));
   await until(() => service(s => s.recorder.status().three?.seconds > 5), 30000, 'the third recording');
-  const gone = new Promise(r => run.app.process().once('exit', r)); run.app.process().kill('SIGKILL'); await gone;
+  const gone = new Promise(r => run.app.process().once('exit', r)); crash(run.app.process()); await gone;
   run = await launch(dir, web.base);
   const kept = await until(() => run.service(s => { const c = s.call('three'); return c.file && c; }), 20000, 'the rescue');
   assert.equal(kept.status, 'interrupted'); assert.ok(kept.seconds > 2, `kept ${kept.seconds} s`); assert.ok(fs.existsSync(kept.file));
