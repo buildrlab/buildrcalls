@@ -7,7 +7,7 @@ export function recording(root, id, startAt) {
   const get = () => app.state.calls.find(c => c.id === id);
   let call = get(), data = { transcript: null, summary: null }, segments = [], rows = [], current = -1, notesTimer = null, loaded = false;
   if (!call?.file) { app.go('library'); return {}; }
-  const player = h('video', { controls: true, preload: 'metadata', src: `buildrcalls://app/media/${id}` }), marks = h('div', { class: 'marks' }), top = h('div', {}), panel = h('div', { class: 'panel', role: 'tabpanel' });
+  const player = h('video', { controls: true, preload: 'metadata', src: call.videoRemoved ? null : `buildrcalls://app/media/${id}` }, call.transcribed && h('track', { kind: 'captions', label: 'Captions', src: `buildrcalls://app/captions/${id}` })), marks = h('div', { class: 'marks' }), top = h('div', {}), panel = h('div', { class: 'panel', role: 'tabpanel' });
   player.playbackRate = speed;
   const jump = (at, play = true) => { player.currentTime = Math.max(0, at); if (play) player.play().catch(() => {}); };
   const seek = (_id, at) => jump(at);
@@ -24,8 +24,8 @@ export function recording(root, id, startAt) {
     const formats = h('select', { 'aria-label': 'Save a copy as', onchange: async e => { const f = e.target.value; e.target.value = ''; try { if (await request('exportCall', id, f)) toast('Saved.'); } catch (error) { toast(error.message, 'error'); } } }, h('option', { value: '' }, 'Save a copy'), h('option', { value: 'md' }, 'Everything (Markdown)'), h('option', { value: 'txt' }, 'Transcript (text)'), h('option', { value: 'srt' }, 'Subtitles (SRT)'), h('option', { value: 'vtt' }, 'Subtitles (VTT)'));
     const title = h('input', { class: 'title', value: call.title, maxlength: 100, 'aria-label': 'Name', onchange: () => request('updateCall', id, { title: title.value }).catch(e => toast(e.message, 'error')) });
     top.replaceChildren(h('button', { class: 'link', onclick: () => app.go('library') }, 'Library'), h('header', { class: 'split' }, h('div', { class: 'grow' }, h('h1', { class: 'hidden' }, call.title), title, h('p', {}, `${day(call.recordedAt || call.start, true)} at ${time(call.recordedAt || call.start)}, ${[call.platform, call.seconds && clock(call.seconds), size(call.bytes)].filter(Boolean).join(', ')} `, badge(call))),
-      h('div', { class: 'actions' }, call.transcribed && formats, h('button', { onclick: act(() => request('showFile', id)) }, 'Show file'), h('button', { class: 'quiet', onclick: act(async () => { if (await removeCall(call)()) app.go('library'); }) }, 'Remove'))),
-    call.error ? h('p', { class: 'note warn' }, call.error) : '');
+      h('div', { class: 'actions' }, call.transcribed && formats, h('button', { onclick: act(() => request('showFile', id)), disabled: Boolean(call.videoRemoved) }, 'Show file'), h('button', { class: 'quiet', onclick: act(async () => { if (await removeCall(call)()) app.go('library'); }) }, 'Remove'))),
+    call.videoRemoved ? h('p', { class: 'note' }, `The video went to the bin on ${day(call.videoRemoved, true)}, as you chose in Settings. Everything else is kept.`) : call.error ? h('p', { class: 'note warn' }, call.error) : '');
   }
   function drawMarks() {
     const length = player.duration || call.seconds || 0;
@@ -56,6 +56,10 @@ export function recording(root, id, startAt) {
       rows = segments.map(s => h('button', { class: 'line', onclick: () => jump(s.start) }, h('time', {}, clock(s.start)), h('span', {}, s.text)));
       current = -1; return [find, h('div', { class: 'lines' }, rows)];
     },
+    slides() {
+      if (!call.slides?.length) return h('div', { class: 'blank' }, h('p', {}, app.state.prefs.slides ? 'No slides were found in this recording. They are picked out while a call records.' : 'Slides are turned off in Settings.'));
+      return h('div', { class: 'slides' }, call.slides.map(s => h('button', { onclick: () => jump(s), 'aria-label': `Slide at ${clock(s)}` }, h('img', { src: `buildrcalls://app/slide/${id}/${s}`, alt: '', loading: 'lazy' }), h('time', {}, clock(s)))));
+    },
     notes() {
       const text = h('textarea', { rows: 10, placeholder: 'Your own notes. Claude reads these too when it writes up the call.', 'aria-label': 'Notes', value: call.notes || '', oninput: () => { clearTimeout(notesTimer); notesTimer = setTimeout(save, 500); }, onblur: () => save() });
       const save = () => { clearTimeout(notesTimer); if (text.value !== (get()?.notes || '')) request('updateCall', id, { notes: text.value }).catch(e => toast(e.message, 'error')); };
@@ -65,7 +69,7 @@ export function recording(root, id, startAt) {
     ask: () => segments.length ? askBox(id, { placeholder: 'Ask about this call', ideas: ['What should I do next?', 'What numbers or prices were mentioned?', 'What was the best advice?'], jump: seek }) : transcribePrompt()
   };
   let drawBookmarks = () => {};
-  const names = { summary: 'Write-up', transcript: 'Transcript', notes: 'Notes', ask: 'Ask' }, tabs = h('div', { class: 'tabs', role: 'tablist' }, Object.entries(names).map(([key, label]) => h('button', { role: 'tab', data: { tab: key }, onclick: () => { tab = key; draw(); } }, label)));
+  const names = { summary: 'Write-up', transcript: 'Transcript', slides: 'Slides', notes: 'Notes', ask: 'Ask' }, tabs = h('div', { class: 'tabs', role: 'tablist' }, Object.entries(names).map(([key, label]) => h('button', { role: 'tab', data: { tab: key }, onclick: () => { tab = key; draw(); } }, label)));
   function draw() { for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === tab)); drawBookmarks = () => {}; rows = []; panel.replaceChildren(...[loaded ? views[tab]() : h('p', { class: 'muted' }, 'Loading…')].flat().filter(Boolean)); follow(true); }
   // Keeps the line being spoken in view, unless the person is scrolling or searching the transcript.
   let handsOff = 0; panel.addEventListener('wheel', () => { handsOff = Date.now(); }, { passive: true });
@@ -87,7 +91,7 @@ export function recording(root, id, startAt) {
   };
   document.addEventListener('keydown', keys);
   drawTop(); draw();
-  root.replaceChildren(top, h('div', { class: 'recording-layout' }, h('div', { class: 'stage' }, player, marks, h('div', { class: 'under' }, prompted, h('button', { onclick: addMark }, 'Bookmark'), h('button', { onclick: () => jump(player.currentTime - 10, !player.paused) }, 'Back 10 s'), h('button', { onclick: () => jump(player.currentTime + 30, !player.paused) }, 'On 30 s'), pickSpeed)), h('div', { class: 'side card' }, tabs, panel)));
+  root.replaceChildren(top, h('div', { class: 'recording-layout' }, h('div', { class: 'stage', hidden: Boolean(call.videoRemoved) }, player, marks, h('div', { class: 'under' }, prompted, h('button', { onclick: addMark }, 'Bookmark'), h('button', { onclick: () => jump(player.currentTime - 10, !player.paused) }, 'Back 10 s'), h('button', { onclick: () => jump(player.currentTime + 30, !player.paused) }, 'On 30 s'), pickSpeed), app.state.prefs.keepVideoDays > 0 && !call.added && h('label', { class: 'keep' }, h('input', { type: 'checkbox', checked: Boolean(call.keep), onchange: e => request('updateCall', id, { keep: e.target.checked }).catch(x => toast(x.message, 'error')) }), 'Always keep this video')), h('div', { class: 'side card' }, tabs, panel)));
   load();
   let before = JSON.stringify([call, working()]);
   return {

@@ -2,7 +2,7 @@ import { h, app, act, request, toast, dateKey, day, time } from '../ui.js';
 const pref = (key, label, note) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: app.state.prefs[key], data: { key: 'pref-' + key }, onchange: act(e => request('setPref', key, e.target.checked)) }), h('span', {}, h('strong', {}, label), note && h('small', {}, note)));
 const choice = (key, label, options, note) => h('label', { class: 'pick' }, h('span', {}, h('strong', {}, label), note && h('small', {}, note)), h('select', { value: String(app.state.prefs[key]), data: { key: 'pref-' + key }, onchange: act(e => request('setPref', key, typeof app.state.prefs[key] === 'number' ? Number(e.target.value) : e.target.value)) }, options.map(([v, t]) => h('option', { value: v }, t))));
 const section = (id, title, intro, ...body) => h('section', { id: 'settings-' + id }, h('h2', {}, title), intro && h('p', { class: 'muted' }, intro), h('div', { class: 'card settings' }, body));
-let profile = null;
+let profile = null, tested = '';
 
 export function settings(root, where) {
   const { state } = app, mac = state.platform === 'darwin';
@@ -11,6 +11,12 @@ export function settings(root, where) {
     state.download ? h('div', { class: 'item-side' }, h('progress', { max: state.download.total || 1, value: state.download.done }), h('button', { onclick: act(() => request('cancelDownload')) }, 'Stop'))
       : state.speech.installed ? h('div', { class: 'actions' }, h('span', { class: 'badge done' }, 'Ready'), h('button', { class: 'quiet', onclick: act(() => request('removeModel')) }, 'Remove'))
         : h('button', { class: 'primary', onclick: act(() => request('downloadModel'), 'Ready to transcribe.') }, 'Download'));
+  const test = screen => act(async () => {
+    toast('Testing. This takes a few seconds.');
+    try { const r = await request('testRecording', { screen }); tested = !r.picture ? 'No picture was recorded.' : screen ? (r.sound ? 'Your screen and sound can be recorded.' : 'Your screen can be recorded. No sound was heard, so play something and test again.') : r.sound ? 'Working. Calls that open in BuildrCalls will record with picture and sound.' : 'The picture works, but no sound was recorded.'; }
+    catch (error) { tested = error.message; }
+    settings(root); toast(tested);
+  });
   const key = h('input', { type: 'password', placeholder: 'sk-ant-…', 'aria-label': 'Claude API key', autocomplete: 'off', data: { key: 'claude-key' } });
   const address = h('input', { type: 'url', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', 'aria-label': 'Calendar address', data: { key: 'feed-url' } }), label = h('input', { placeholder: 'Name, such as Work', 'aria-label': 'Calendar name', maxlength: 60, data: { key: 'feed-name' } });
   const found = r => r && toast(r.added ? `${r.added} ${r.added === 1 ? 'call' : 'calls'} added.` : 'Read. No new events with a join link in the next eight weeks.');
@@ -23,7 +29,9 @@ export function settings(root, where) {
       choice('quality', 'Picture quality', [['small', 'Small, about 270 MB an hour'], ['standard', 'Standard, about 580 MB an hour'], ['high', 'High, about 1.6 GB an hour']], 'Sizes are upper limits. Slides take less.'),
       choice('leadMinutes', 'Open calls early by', [1, 2, 5, 10, 15].map(n => [n, `${n} min`])),
       choice('overrunMinutes', 'If a call runs over, keep recording for up to', [[0, 'Stop on time'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours']], 'It stops sooner once nobody has spoken for a minute and a half.'),
-      pref('playAloud', 'Play calls aloud while they record', 'Turn off to record calls silently in the background.'), pref('microphone', 'Include my microphone', 'Adds your own voice to recordings.'),
+      pref('playAloud', 'Play calls aloud while they record', 'Turn off to record calls silently in the background.'), pref('microphone', 'Include my microphone', 'Adds your own voice to recordings.'), pref('slides', 'Keep a picture of each slide', 'Shown beside the recording and saved in a folder next to it.'),
+      choice('keepVideoDays', 'Move old videos to the bin', [[0, 'Never'], [30, 'After 30 days'], [90, 'After 90 days'], [180, 'After 6 months'], [365, 'After a year']], 'Transcripts, write-ups and slides stay. Videos with no transcript are left alone.'),
+      h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Test recording'), h('p', {}, tested || 'Records a pretend call for four seconds and checks the picture and sound.')), h('div', { class: 'actions' }, h('button', { data: { key: 'test' }, onclick: test(false) }, 'Test a call'), h('button', { data: { key: 'test-screen' }, onclick: test(true) }, 'Test my screen'))),
       mac && h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Screen recording permission'), h('p', {}, state.screenAccess === 'granted' ? 'Allowed.' : 'Only needed for calls that record your whole screen. After allowing it, quit and reopen BuildrCalls.')), h('button', { onclick: act(() => request('openScreenSettings')) }, 'Open settings'))),
     section('transcripts', 'Transcripts', 'Made on this computer. Your recordings are not uploaded to be transcribed.', speech, pref('autoTranscribe', 'Transcribe every recording', 'Starts as soon as a call ends.')),
     section('claude', 'Write-ups from Claude', 'Claude reads the transcript, your notes and the call’s name and date. The video and sound are never sent.',

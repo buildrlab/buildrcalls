@@ -17,6 +17,7 @@ async function servers({ reply }) {
   const server = http.createServer((req, res) => {
     const call = /^\/call\/(\d+)/.exec(req.url);
     if (call) { res.setHeader('content-type', 'text/html'); return res.end(callPage(Number(call[1]))); }
+    if (req.url === '/slides') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><title>Slides</title><style>body{margin:0;font:700 90px sans-serif;padding:80px}</style><h1></h1><script>const all=["Pricing","Margins<br>come first","Test one<br>thing<br>at a time"];let n=0;const show=()=>{document.querySelector("h1").innerHTML=all[n%3];document.body.style.background=["#fff","#fde68a","#bfdbfe"][n%3];n++};show();setInterval(show,6000)</script>'); }
     if (req.url === '/speech') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><title>Speech</title><h1>Speech</h1><audio src="/speech.ogg" autoplay></audio>'); }
     if (req.url === '/speech.ogg') { res.setHeader('content-type', 'audio/ogg'); return res.end(fs.readFileSync(SPEECH)); }
     if (req.url.startsWith('/v1/messages')) {

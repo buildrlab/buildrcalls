@@ -34,3 +34,7 @@ test('players can ask for part of a file, and only app files are served', () => 
   assert.deepEqual(byteRange('', 100), { start: 0, end: 99, partial: false }); assert.equal(byteRange('bytes=100-', 100), null);
   assert.ok(appFile('/renderer/index.html')); for (const p of ['/main/main.js', '/renderer/../main/main.js', '/renderer/%2e%2e/main/main.js', '/../package.json']) assert.equal(appFile(p), null, p);
 });
+test('a new slide is kept once, when it has settled, and faces in a corner are ignored', () => {
+  const { SlideFinder } = require('../../src/recorder/slides'), size = 48 * 27, slide = (seed, face = 0) => Uint8Array.from({ length: size }, (_, i) => i > size - 25 ? 100 + face : i % (seed + 4) === 0 ? 40 : 230), finder = new SlideFinder();
+  assert.deepEqual([slide(1), slide(1), slide(1, 60), slide(3), slide(3), slide(1), slide(1), new Uint8Array(size), new Uint8Array(size)].map(s => finder.isNew(s)), [false, true, false, false, true, false, false, false, false]);
+});

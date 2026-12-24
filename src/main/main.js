@@ -9,7 +9,7 @@ const test = !app.isPackaged && process.env.BUILDRCALLS_TEST === '1';
 let win = null, tray = null, service = null, quitting = false;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'buildrcalls', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
-const serve = target => target.protocol.handle('buildrcalls', request => respond(request, id => service?.recordingFile(id)));
+const serve = target => target.protocol.handle('buildrcalls', request => respond(request, service));
 
 function createWindow({ hidden = false } = {}) {
   win = new BrowserWindow({ width: 1320, height: 880, minWidth: 900, minHeight: 640, show: false, backgroundColor: '#fbf9f6', title: 'BuildrCalls', autoHideMenuBar: true, titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true } });

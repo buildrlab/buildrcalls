@@ -11,7 +11,9 @@ A desktop app from BuildrLab that records the calls you can't sit through, then 
 - **Handles things going wrong.** It keeps the computer awake for a call that is due, carries on if a call runs over, stops when the call goes quiet, and rescues the recording if the app or computer is cut off.
 - **Writes the transcript on your computer.** Nothing is uploaded, and there is nothing else to install. You download one speech model from Settings.
 - **Writes it up with Claude, if you want.** Summary, main points, to-do list and chapters, each linked to the moment in the video. Ask questions about one call or all of them.
-- **Finds anything.** Search every word said in every call, bookmark moments, keep notes, and save copies as Markdown, text or subtitles.
+- **Keeps the slides.** Each new slide is saved as a picture you can click to jump to that moment.
+- **Finds anything.** Search every word said in every call, turn on captions, bookmark moments, keep notes, and save copies as Markdown, text or subtitles.
+- **Tidies up.** If you ask it to, it moves old videos to the bin and keeps their transcripts, write-ups and slides.
 
 ## Install
 
@@ -43,7 +45,7 @@ npm start
 
 The app shows these steps when they apply, with instructions beside each box.
 
-1. **Add a call**, then use **Record now** on something short and play it back before you rely on it.
+1. **Press Test a call** in Settings, under Recording. It records a pretend call for four seconds and tells you whether the picture and sound work. Then add your first call.
 2. **Turn on transcripts** in Settings by downloading the speech model once (672 MB). It understands English and 24 other European languages.
 3. **Add a Claude API key** in Settings if you want write-ups and answers. It is paid for by use. An hour's call usually costs 5 to 20 cents.
 4. **Connect a calendar** in Settings, using the private address your calendar gives you.

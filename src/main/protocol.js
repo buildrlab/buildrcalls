@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const ROOT = path.join(__dirname, '..');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
 
 // Players ask for one part of a file at a time. Returns null when the part does not exist.
 function byteRange(header, size) {
@@ -18,9 +18,11 @@ function appFile(pathname) {
   const file = path.normalize(path.join(ROOT, decodeURIComponent(pathname)));
   return ['renderer', 'recorder'].some(d => file.startsWith(path.join(ROOT, d) + path.sep)) ? file : null;
 }
-async function respond(request, recordingFile) {
-  const url = new URL(request.url), media = /^\/media\/([\w-]+)$/.exec(url.pathname);
-  const file = url.host !== 'app' ? null : media ? recordingFile(media[1]) : appFile(url.pathname);
+// library: what the app can say about a recording: its file, one of its slides, and its captions.
+async function respond(request, library) {
+  const url = new URL(request.url), media = /^\/media\/([\w-]+)$/.exec(url.pathname), slide = /^\/slide\/([\w-]+)\/(\d+)$/.exec(url.pathname), captions = /^\/captions\/([\w-]+)$/.exec(url.pathname);
+  if (url.host === 'app' && captions) return new Response(await library.captions(captions[1]), { headers: { 'content-type': 'text/vtt; charset=utf-8' } });
+  const file = url.host !== 'app' ? null : media ? library.recordingFile(media[1]) : slide ? library.slideFile(slide[1], slide[2]) : appFile(url.pathname);
   const stat = file && await fs.promises.stat(file).catch(() => null);
   if (!stat?.isFile()) return new Response('Not found', { status: 404 });
   const headers = { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff' };

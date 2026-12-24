@@ -24,14 +24,15 @@ async function moveFile(from, to) {
   try { await fs.promises.rename(from, to); }
   catch (error) { if (error.code !== 'EXDEV') throw error; await fs.promises.copyFile(from, to); await fs.promises.rm(from); }
 }
-function hiddenWindow(serve, configure = () => {}) {
+function hiddenWindow(serve, configure = () => {}, preferences = {}) {
   const own = session.fromPartition(`recorder-${++sessions}`);
   serve(own); configure(own);
-  const window = new BrowserWindow({ show: false, webPreferences: { session: own, preload: RECORDER_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const window = new BrowserWindow({ show: false, webPreferences: { session: own, preload: RECORDER_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, ...preferences } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   return window;
 }
 
+const slidesPath = recording => recording.replace(/\.[^.]+$/, '') + ' slides';
 class Recorder extends EventEmitter {
   // workDir holds recordings in progress, on this computer's own disk, so a sync service never uploads half a file.
   // serve gives a browser session access to the app's own pages and recordings.
@@ -40,16 +41,17 @@ class Recorder extends EventEmitter {
     const owner = event => { const live = this.byContents.get(event.sender.id); if (!live) throw Error('Unknown recorder'); return live; };
     ipcMain.handle('recorder:video', (event, bytes) => this.write(owner(event), 'video', bytes));
     ipcMain.handle('recorder:sound', (event, bytes, level) => this.sound(owner(event), bytes, level));
+    ipcMain.handle('recorder:slide', (event, bytes) => this.slide(owner(event), bytes));
     ipcMain.on('recorder:failed', (event, message) => { const live = this.byContents.get(event.sender.id); if (live) this.stop(live.id, { error: message }); });
     ipcMain.on('recorder:ended', event => { const live = this.byContents.get(event.sender.id); if (live) this.stop(live.id, { reason: 'closed' }); });
   }
-  paths(id) { return { video: path.join(this.workDir, id + '.webm'), sound: path.join(this.workDir, id + '.wav') }; }
+  paths(id) { return { video: path.join(this.workDir, id + '.webm'), sound: path.join(this.workDir, id + '.wav'), slides: path.join(this.workDir, id + '.slides') }; }
   recordingScreen() { return [...this.live.values()].some(l => l.capture === 'screen'); }
   status() {
     return Object.fromEntries([...this.live.values()].filter(l => !l.finishing).map(l => [l.id, { seconds: l.seconds, level: l.level, paused: l.paused, hasSound: l.hasSound, heard: Boolean(l.lastSoundAt), quietFor: l.paused ? 0 : Math.round((Date.now() - (l.lastSoundAt || l.startedAt)) / 1000), bytes: l.bytes, plannedEnd: l.plannedEnd, capture: l.capture }]));
   }
   // source: the webContents of a call window, or null for the screen.
-  async start(call, { source, quality, microphone, playAloud = true, overrunMinutes }) {
+  async start(call, { source, quality, microphone, playAloud = true, overrunMinutes, slides = false }) {
     if (this.live.has(call.id)) throw Error('This call is already being recorded.');
     if (!source && this.recordingScreen()) throw Error('Your screen is already being recorded for another call.');
     if (!source && process.platform === 'darwin' && ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))) throw Error('macOS is blocking screen recording. Allow BuildrCalls in System Settings, Privacy & Security, Screen & System Audio Recording, then reopen the app.');
@@ -76,7 +78,7 @@ class Recorder extends EventEmitter {
       contents.on('render-process-gone', () => this.stop(call.id, { error: 'The recorder stopped unexpectedly.' }));
       await live.window.loadURL(RECORDER_PAGE);
       if (microphone && process.platform === 'darwin') await systemPreferences.askForMediaAccess('microphone');
-      const options = { ...(QUALITY[quality] || QUALITY.standard), microphone: Boolean(microphone) };
+      const options = { ...(QUALITY[quality] || QUALITY.standard), microphone: Boolean(microphone), slides: Boolean(slides) };
       const started = await contents.executeJavaScript(`start(${JSON.stringify(options)})`, true).catch(error => { throw Error(source ? `The call window could not be recorded: ${error.message}` : 'Your screen could not be recorded. Check the screen recording permission.'); });
       live.hasSound = started.hasSound; live.startedAt = Date.now();
       live.timer = setInterval(() => this.tick(live), 5000);
@@ -89,7 +91,7 @@ class Recorder extends EventEmitter {
     if (!live.bytes) await this.clear(live.id);
   }
   release(live) { clearInterval(live.timer); this.live.delete(live.id); this.byContents.delete(live.contentsId); if (live.window && !live.window.isDestroyed()) live.window.destroy(); }
-  async clear(id) { const files = this.paths(id); await fs.promises.rm(files.video, { force: true }); await fs.promises.rm(files.sound, { force: true }); }
+  async clear(id) { const files = this.paths(id); await fs.promises.rm(files.video, { force: true }); await fs.promises.rm(files.sound, { force: true }); await fs.promises.rm(files.slides, { recursive: true, force: true }); }
   write(live, kind, bytes) {
     const handle = kind === 'video' ? live.video : live.audio, data = Buffer.from(bytes);
     if (kind === 'video') live.bytes += data.length;
@@ -100,6 +102,12 @@ class Recorder extends EventEmitter {
     live.seconds += bytes.byteLength / 2 / RATE; live.level = level;
     if (level > LOUD) live.lastSoundAt = Date.now();
     return this.write(live, 'sound', bytes);
+  }
+  // Each slide is a picture named by the second it appeared.
+  async slide(live, bytes) {
+    const { slides } = this.paths(live.id);
+    await fs.promises.mkdir(slides, { recursive: true });
+    await fs.promises.writeFile(path.join(slides, `${Math.max(0, Math.round(live.seconds) - 2)}.jpg`), Buffer.from(bytes));
   }
   async tick(live) {
     if (live.finishing) return;
@@ -138,7 +146,30 @@ class Recorder extends EventEmitter {
     const file = await freeName(dir, fileName(title, when));
     await moveFile(ready, file);
     await fs.promises.rm(files.video, { force: true });
-    return { file, seconds, bytes: (await fs.promises.stat(file)).size };
+    const slides = await this.keepSlides(files.slides, slidesPath(file)).catch(() => []);
+    return { file, slides, seconds, bytes: (await fs.promises.stat(file)).size };
+  }
+  async keepSlides(from, to) {
+    const names = (await fs.promises.readdir(from).catch(() => [])).filter(n => /^\d+\.jpg$/.test(n));
+    if (!names.length) return [];
+    await fs.promises.mkdir(to, { recursive: true });
+    for (const name of names) await moveFile(path.join(from, name), path.join(to, name));
+    await fs.promises.rm(from, { recursive: true, force: true });
+    return names.map(n => parseInt(n, 10)).sort((a, b) => a - b);
+  }
+  // Records a pretend call for a few seconds, or the screen, to prove this computer can. Nothing is kept.
+  async test({ screen, playAloud }) {
+    const id = 'check', call = { id, start: new Date().toISOString(), duration: 1 }, window = screen ? null : hiddenWindow(this.serve, () => {}, { autoplayPolicy: 'no-user-gesture-required' });
+    try {
+      if (window) await window.loadURL('buildrcalls://app/recorder/check.html');
+      const { hasSound } = await this.start(call, { source: window?.webContents || null, quality: 'small', overrunMinutes: 0, playAloud });
+      await new Promise(resolve => setTimeout(resolve, 4000));
+      const result = await new Promise(resolve => { const done = (stopped, r) => { if (stopped === id) { this.off('stopped', done); resolve(r); } }; this.on('stopped', done); this.stop(id); });
+      if (result.error) throw Error(result.error);
+      const out = this.paths(id).video + '.ready', seconds = await finishWebm(this.paths(id).video, out);
+      await fs.promises.rm(out, { force: true });
+      return { picture: seconds > 2, sound: hasSound && result.heard };
+    } finally { await this.clear(id); window?.destroy(); }
   }
   hasSoundFile(id) { try { return fs.statSync(this.paths(id).sound).size > HEADER + RATE; } catch { return false; } }
   // Makes the transcriber's sound file from a recording that has none, such as one added from elsewhere.
@@ -157,4 +188,4 @@ class Recorder extends EventEmitter {
     finally { this.byContents.delete(live.contentsId); live.window.destroy(); }
   }
 }
-module.exports = { Recorder, fileName };
+module.exports = { Recorder, fileName, slidesPath };

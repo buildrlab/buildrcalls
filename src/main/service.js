@@ -16,7 +16,7 @@ const transcript = require('./transcript');
 const search = require('./search');
 const ai = require('./ai');
 const { SpeechModel } = require('./models');
-const { Recorder } = require('./recorder');
+const { Recorder, slidesPath } = require('./recorder');
 const { CallWindows } = require('./call-window');
 const { Transcriber } = require('./transcriber');
 const { newerRelease } = require('./updates');
@@ -43,6 +43,8 @@ class Service {
   need(id) { const c = this.call(id); if (!c) throw Error('That call is no longer on your calendar.'); return c; }
   recorded(id) { const c = this.need(id); if (!c.file) throw Error('This call has no recording yet.'); if (!fs.existsSync(c.file)) throw Error('The recording is not where it was saved. It may have been moved, or its drive or Google Drive folder may be offline.'); return c; }
   recordingFile(id) { return this.call(id)?.file || null; }
+  slideFile(id, at) { const c = this.call(id); return c?.file && c.slides?.includes(Number(at)) ? path.join(slidesPath(c.file), `${Number(at)}.jpg`) : null; }
+  async captions(id) { const t = await this.readTranscript(this.call(id) || {}); return transcript.exportAs('vtt', { segments: t?.segments || [] }); }
   folder() { return this.prefs.recordingFolder || this.defaultFolder(); }
   defaultFolder() { const videos = app.getPath('videos'), now = path.join(videos, 'BuildrCalls'), old = path.join(videos, 'Callkeeper'); return !fs.existsSync(now) && fs.existsSync(old) ? old : now; }
   when(iso) { return new Intl.DateTimeFormat('en-GB', { timeZone: this.data.timezone, dateStyle: 'full', timeStyle: 'short' }).format(new Date(iso)); }
@@ -96,7 +98,7 @@ class Service {
       if (rest) this.data.calls.push(rest);
     }
     const mine = new Set(this.data.calls.map(c => c.id));
-    for (const name of await fs.promises.readdir(this.recorder.workDir).catch(() => [])) if (!mine.has(name.split('.')[0])) await fs.promises.rm(path.join(this.recorder.workDir, name), { force: true });
+    for (const name of await fs.promises.readdir(this.recorder.workDir).catch(() => [])) if (!mine.has(name.split('.')[0])) await fs.promises.rm(path.join(this.recorder.workDir, name), { recursive: true, force: true });
   }
   async tick() {
     if (this.ticking || this.closing) return;
@@ -128,7 +130,13 @@ class Service {
     this.prune().catch(() => {});
   }
   // Sound files wait for a speech model. After two weeks they go; the sound can still be read from the video.
+  // Old videos go to the bin if the person asked for that, but only once their words have been written down.
   async prune() {
+    const days = this.prefs.keepVideoDays;
+    if (days) for (const c of this.data.calls) {
+      if (!c.file || !c.transcribed || c.added || c.keep || c.videoRemoved || Date.now() - Date.parse(c.recordedAt || c.start) < days * 24 * HOUR || !fs.existsSync(c.file)) continue;
+      await this.binFile(c.file); c.videoRemoved = new Date().toISOString(); c.bytes = 0; this.changed();
+    }
     for (const c of this.data.calls) {
       const { sound } = this.recorder.paths(c.id), stat = c.file && await fs.promises.stat(sound).catch(() => null);
       if (stat && Date.now() - stat.mtimeMs > 14 * 24 * HOUR && !this.transcriber.jobs.has(c.id)) await fs.promises.rm(sound, { force: true });
@@ -191,7 +199,7 @@ class Service {
     const call = this.need(id);
     if (['recording', 'saving'].includes(call.status)) throw Error('Stop the recording before removing this call.');
     this.windows.close(id); this.transcriber.cancel(id);
-    if (recording && call.file) for (const f of [call.file, transcript.pathFor(call.file), transcript.summaryPath(call.file)]) if (fs.existsSync(f)) await shell.trashItem(f);
+    if (recording && call.file) for (const f of [call.file, transcript.pathFor(call.file), transcript.summaryPath(call.file), slidesPath(call.file)]) if (fs.existsSync(f)) await this.binFile(f);
     const series = this.data.series.find(s => s.id === call.seriesId), feed = this.data.feeds.find(f => f.id === call.feedId);
     if (series && scope === 'series') { this.data.calls = this.data.calls.filter(c => c.seriesId !== series.id || c.status !== 'scheduled' || c.seriesDate < call.seriesDate); this.endSeries(series, call.seriesDate); }
     else if (series) series.skipped.push(call.seriesDate);
@@ -262,7 +270,7 @@ class Service {
         done = await this.recorder.finish(call.id, { ...work, dir: this.defaultFolder() });
         note = [note, 'Your chosen folder was not available, so this was saved in ' + this.defaultFolder() + '.'].filter(Boolean).join(' ');
       }
-      Object.assign(call, { file: done.file, seconds: done.seconds, bytes: done.bytes, status, error: note });
+      Object.assign(call, { file: done.file, slides: done.slides, seconds: done.seconds, bytes: done.bytes, status, error: note });
       this.notify('Recording saved', call.title, call.id);
       if (this.prefs.autoTranscribe && this.speech.ready() && !this.closing) this.transcribe(call.id).catch(e => { if (e.message !== 'Transcription stopped.') this.toast(`${call.title}: ${e.message}`); });
     } catch (error) { Object.assign(call, { status: 'failed', error: error.message }); this.notify('Recording failed', `${call.title}: ${error.message}`, call.id); }
@@ -274,6 +282,15 @@ class Service {
     (call.bookmarks ||= []).push({ id: randomUUID(), at: Math.max(0, Math.round(live.seconds) - 5), label: String(label).trim().slice(0, 200) || 'Bookmark' }); this.changed();
   }
 
+  // Proves that this computer can record, with a pretend call lasting a few seconds.
+  async testRecording({ screen = false } = {}) {
+    if (this.recorder.live.size) throw Error('Wait until nothing is recording, then try again.');
+    if (!screen) await fs.promises.mkdir(this.folder(), { recursive: true }).then(() => fs.promises.access(this.folder(), fs.constants.W_OK)).catch(() => { throw Error('Recordings cannot be saved in the folder you chose. Choose another above.'); });
+    return this.recorder.test({ screen: Boolean(screen), playAloud: false });
+  }
+
+  binFile(file) { return shell.trashItem(file); }
+
   // ---- library ----
   async addFile() {
     const result = await dialog.showOpenDialog(this.window(), { title: 'Add a recording', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Video and sound', extensions: MEDIA }] });
@@ -281,7 +298,7 @@ class Service {
   }
   addFiles(files) {
     const ids = [];
-    for (const file of files) {
+    for (const file of files.map(String)) {
       if (!MEDIA.includes(path.extname(file).slice(1).toLowerCase()) || this.data.calls.some(c => c.file === file)) continue;
       const { mtime, size } = fs.statSync(file), call = { id: randomUUID(), title: path.basename(file, path.extname(file)).slice(0, 100), platform: 'Added file', url: '', start: mtime.toISOString(), recordedAt: mtime.toISOString(), duration: 60, capture: 'window', status: 'complete', file, bytes: size, added: true };
       this.data.calls.push(call); ids.push(call.id);
@@ -319,11 +336,12 @@ class Service {
     if (changes.action) { const a = call.actions?.find(a => a.id === changes.action.id); if (a) a.done = Boolean(changes.action.done); }
     if (changes.addBookmark) (call.bookmarks ||= []).push({ id: randomUUID(), at: Math.max(0, Number(changes.addBookmark.at) || 0), label: String(changes.addBookmark.label || '').trim().slice(0, 200) || 'Bookmark' });
     if (changes.removeBookmark) call.bookmarks = (call.bookmarks || []).filter(b => b.id !== changes.removeBookmark);
+    if (typeof changes.keep === 'boolean') call.keep = changes.keep;
     if (Number.isFinite(changes.seconds) && !call.seconds) call.seconds = changes.seconds;
     this.changed();
   }
   async exportCall(id, format) {
-    const call = this.recorded(id), t = await this.readTranscript(call);
+    const call = this.need(id), t = await this.readTranscript(call);
     if (!t) throw Error('Transcribe this recording first.');
     if (!['txt', 'md', 'srt', 'vtt'].includes(format)) throw Error('Unknown export format');
     const body = transcript.exportAs(format, { call, date: this.when(call.recordedAt || call.start), segments: t.segments, summary: await transcript.readSummary(call.file), notes: call.notes, bookmarks: call.bookmarks });
@@ -460,7 +478,7 @@ class Service {
       state: () => this.state(), details: id => this.details(id), saveCall: f => this.saveCall(f), removeCall: (id, o) => this.removeCall(id, o), joinCall: id => this.joinCall(id),
       recordNow: o => this.recordNow(o), stop: id => this.recorder.stop(id, { reason: 'user' }), pause: (id, on) => this.recorder.pause(id, on), extend: (id, m) => this.recorder.extend(id, Math.min(240, Math.max(5, Number(m) || 15))), bookmark: (id, label) => this.bookmark(id, label),
       invite: text => { const found = parseInvite(text, this.data.timezone); if (!found.url && !found.date) throw Error('No link or time was found in that text.'); return found; }, identify: url => identify(url), clash: c => conflict({ id: c.id, capture: c.capture, record: c.record, duration: Number(c.duration), start: toUtc(c.date, c.time, this.data.timezone, { strict: false }) }, this.data.calls)?.title || '',
-      addFile: () => this.addFile(), search: q => this.search(q), updateCall: (id, c) => this.updateCall(id, c || {}), exportCall: (id, f) => this.exportCall(id, f), showFile: id => shell.showItemInFolder(this.recorded(id).file), checkFile: id => { this.recorded(id); },
+      addFile: () => this.addFile(), addPaths: paths => this.addFiles([].concat(paths || []).slice(0, 100)), testRecording: o => this.testRecording(o), search: q => this.search(q), updateCall: (id, c) => this.updateCall(id, c || {}), exportCall: (id, f) => this.exportCall(id, f), showFile: id => shell.showItemInFolder(this.recorded(id).file), checkFile: id => { this.recorded(id); },
       transcribe: id => this.transcribe(id), cancelTranscribe: id => this.transcriber.cancel(id), downloadModel: () => this.downloadModel(), cancelDownload: () => this.speech.cancel(), removeModel: async () => { await this.speech.remove(); this.changed(); },
       setKey: k => this.setKey(k), summarise: id => this.summarise(id), ask: o => this.ask(o),
       addFeed: o => this.addFeed(o), refreshFeeds: () => this.refreshFeeds(), importCalendar: () => this.importCalendar(), removeFeed: id => this.removeFeed(id),

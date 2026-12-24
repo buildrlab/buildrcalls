@@ -1,11 +1,11 @@
 'use strict';
 // Runs in a hidden window, one per recording. It captures what the main process allows it to (a call window, or the
 // screen) and sends the video and sound back in small pieces, so little is lost if anything goes wrong.
-let recorder = null, stream = null, voice = null, playing = null, listening = null, paused = false, ending = false, queue = Promise.resolve();
+let recorder = null, stream = null, voice = null, playing = null, listening = null, paused = false, ending = false, queue = Promise.resolve(), looking = null;
 const send = task => { queue = queue.then(task).catch(error => { fail(error); }); return queue; };
 function fail(error) { if (!ending) { ending = true; bridge.failed(error.message || String(error)); } }
 
-async function start({ videoBits, frameRate, maxHeight, microphone }) {
+async function start({ videoBits, frameRate, maxHeight, microphone, slides }) {
   // Speech clean-up is for microphones. Applied to a call it makes voices thin and quiet.
   const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate, height: { max: maxHeight }, width: { max: Math.round(maxHeight * 16 / 9) } }, audio: { ...raw, channelCount: 2 } });
@@ -32,7 +32,23 @@ async function start({ videoBits, frameRate, maxHeight, microphone }) {
   meter.port.onmessage = ({ data }) => { if (!paused && !ending) send(() => bridge.sound(data.pcm, data.level)); };
   video.addEventListener('ended', () => { if (!ending) bridge.ended(); });
   recorder.start(1000);
+  if (slides) lookForSlides(video).catch(() => {});
   return { hasSound, voiceError };
+}
+// Slides are a bonus: if this fails, the recording carries on without them.
+async function lookForSlides(track) {
+  const view = document.createElement('video'), small = new OffscreenCanvas(SLIDE.width, SLIDE.height), pen = small.getContext('2d', { willReadFrequently: true }), finder = new SlideFinder();
+  view.muted = true; view.srcObject = new MediaStream([track]); await view.play();
+  looking = setInterval(async () => {
+    if (paused || ending || !view.videoWidth) return;
+    pen.drawImage(view, 0, 0, SLIDE.width, SLIDE.height);
+    const { data } = pen.getImageData(0, 0, SLIDE.width, SLIDE.height), grey = new Uint8Array(data.length / 4);
+    for (let i = 0; i < grey.length; i++) grey[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
+    if (!finder.isNew(grey)) return;
+    const width = Math.min(1280, view.videoWidth), full = new OffscreenCanvas(width, Math.round(width * view.videoHeight / view.videoWidth));
+    full.getContext('2d').drawImage(view, 0, 0, full.width, full.height);
+    try { await bridge.slide(await (await full.convertToBlob({ type: 'image/jpeg', quality: 0.82 })).arrayBuffer()); } catch { clearInterval(looking); }
+  }, 2000);
 }
 function setPaused(value) {
   if (!recorder || ending || paused === value) return;
@@ -40,7 +56,7 @@ function setPaused(value) {
   if (value) recorder.pause(); else recorder.resume();
 }
 async function stop() {
-  ending = true;
+  ending = true; clearInterval(looking);
   if (recorder && recorder.state !== 'inactive') await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
   await queue;
   for (const s of [stream, voice]) s?.getTracks().forEach(t => t.stop());
