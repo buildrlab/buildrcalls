@@ -38,8 +38,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Drive the app
+      - name: Drive the app, and transcribe real speech
         run: npm run test:e2e
+        env:
+          BUILDRCALLS_SPEECH: download
       - run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
