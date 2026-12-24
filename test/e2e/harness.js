@@ -58,7 +58,7 @@ function note(file, hz) {
     levels.push(Math.sqrt(Math.max(0, a * a + b * b - k * a * b)) / size * 2);
   }
   const strength = [...levels].sort((x, y) => x - y)[Math.floor(levels.length / 2)] || 0;
-  return { strength, present: levels.filter(l => l > strength / 2).length / levels.length };
+  return { strength, present: levels.filter(l => l > strength / 2).length / levels.length, levels: levels.map(l => Math.min(9, Math.floor(l * 36))).join('') };
 }
 // Ends every process of the app at once, as a power cut would. On Windows, killing one leaves the others briefly alive.
 function crash(child) { if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F']); else child.kill('SIGKILL'); }

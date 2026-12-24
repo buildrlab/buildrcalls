@@ -45,6 +45,9 @@ jobs:
       - run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # The Mac app is sealed without a certificate, which macOS needs before it will open it. The builder skips that
+          # on pull requests to protect certificates; there are none here.
+          CSC_FOR_PULL_REQUEST: 'true'
       - name: Check the Mac app is intact
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 dist/mac*/BuildrCalls.app

@@ -14,7 +14,8 @@ async function start({ videoBits, frameRate, maxHeight, microphone, slides }) {
   let voiceError = '';
   if (microphone) { try { voice = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (error) { voiceError = error.message; } }
 
-  playing = new AudioContext({ sampleRate: 48000 }); listening = new AudioContext({ sampleRate: 16000 });
+  // Nobody hears these, so they can work in larger steps, which keeps the sound whole when the computer is busy.
+  playing = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' }); listening = new AudioContext({ sampleRate: 16000, latencyHint: 'playback' });
   const mixed = playing.createMediaStreamDestination(), mono = new GainNode(listening, { channelCount: 1, channelCountMode: 'explicit' });
   for (const source of [hasSound && new MediaStream([sound]), voice].filter(Boolean)) {
     playing.createMediaStreamSource(source).connect(mixed);
