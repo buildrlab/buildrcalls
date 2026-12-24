@@ -4,10 +4,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { tidy, exportAs, clock } = require('../../src/main/transcript');
+const { sentences, tidy, exportAs, clock } = require('../../src/main/transcript');
 const { find, best } = require('../../src/main/search');
 const ai = require('../../src/main/ai');
-const { ModelStore } = require('../../src/main/models');
+const { SpeechModel } = require('../../src/main/models');
 const { isNewer } = require('../../src/main/updates');
 const seg = (start, text) => ({ start, end: start + 5, text });
 
@@ -32,10 +32,17 @@ test('times from Claude are read, and ones past the end are not trusted', async 
   client.beta.messages.stream = () => ({ on() {}, finalMessage: async () => ({ stop_reason: 'refusal', content: [], usage: {} }) }); await assert.rejects(ai.summarise({ client, model: 'claude-opus-5-6' }, { call: { title: 'T' }, segments: [seg(0, 'Hi.')] }), /declined/);
 });
 test('a model download carries on from where it stopped and is checked', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildrcalls-models-')), body = Buffer.concat([Buffer.from('lmgg'), Buffer.alloc(500, 7)]), good = createHash('sha256').update(body).digest('hex'); let sum = good; const asked = [];
-  const fetch = async (_url, { method, headers = {} } = {}) => { if (method === 'HEAD') return new Response(null, { headers: { 'x-linked-etag': `"${sum}"` } }); asked.push(headers.Range); const from = Number(/\d+/.exec(headers.Range || '0')[0]), part = body.subarray(from); return new Response(part, { status: from ? 206 : 200, headers: { 'content-length': part.length } }); };
-  const store = new ModelStore({ dir, fetch }); fs.writeFileSync(store.path('base') + '.part', body.subarray(0, 100));
-  await store.download('base'); assert.deepEqual(fs.readFileSync(store.path('base')), body); assert.deepEqual(asked, ['bytes=100-']); assert.ok(store.list()[0].installed);
-  sum = '0'.repeat(64); await assert.rejects(store.download('small'), /damaged/); assert.equal(store.has('small'), false); assert.throws(() => store.path('../x'), /Unknown/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildrcalls-models-')), sha = b => createHash('sha256').update(b).digest('hex'), bodies = { 'a.txt': Buffer.alloc(40, 1), 'b.onnx': Buffer.alloc(500, 7) }, asked = [];
+  const files = Object.entries(bodies).map(([name, b]) => ({ name, bytes: b.length, sha256: sha(b) }));
+  const fetch = async (url, { headers = {} } = {}) => { const name = url.split('/').pop(); asked.push([name, headers.Range]); const from = Number(/\d+/.exec(headers.Range || '0')[0]); return new Response(bodies[name].subarray(from), { status: from ? 206 : 200 }); };
+  const model = new SpeechModel({ dir, fetch, files }); fs.mkdirSync(model.dir, { recursive: true }); fs.writeFileSync(path.join(model.dir, 'b.onnx.part'), bodies['b.onnx'].subarray(0, 100));
+  assert.equal(model.ready(), false); await model.download(); assert.ok(model.ready()); assert.deepEqual(asked, [['a.txt', undefined], ['b.onnx', 'bytes=100-']]); assert.deepEqual(fs.readFileSync(path.join(model.dir, 'b.onnx')), bodies['b.onnx']);
+  await model.remove(); assert.equal(model.ready(), false); files[1].sha256 = '0'.repeat(64); await assert.rejects(model.download(), /damaged/); assert.equal(model.ready(), false);
+});
+test('words with times become sentences that start where they were said', () => {
+  const t = (tokens, step = 0.5) => ({ tokens, timestamps: tokens.map((_, i) => i * step), durations: tokens.map(() => 0.2) });
+  assert.deepEqual(sentences(t([' Test', ' £', '24', '.', '99', '.', ' Then', ' wait', '.']), 10).map(s => [s.start, s.text.trim()]), [[10, 'Test £24.99.'], [13, 'Then wait.']]);
+  assert.equal(sentences(t([' one', ' two', ' three'], 3)).length, 3, 'a pause starts a new line');
+  assert.ok(sentences(t(Array(100).fill(' word'))).every(s => s.end - s.start < 17), 'long speech is cut');
 });
 test('versions are compared as numbers', () => { assert.ok(isNewer('v1.10.0', '1.9.9')); assert.ok(!isNewer('1.0.0', '1.0.0')); assert.ok(!isNewer('0.1.1', '1.0.0')); });

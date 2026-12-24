@@ -96,7 +96,7 @@ else {
     listen(); buildTray(); createWindow({ hidden: hidden && Boolean(tray) });
     await service.start();
     // Used by the build checks to prove that a packaged copy starts.
-    if (process.argv.includes('--smoke')) { await new Promise(r => win.webContents.isLoading() ? win.webContents.once('did-finish-load', r) : r()); const heading = await win.webContents.executeJavaScript('new Promise(r => { const t = setInterval(() => { const h = document.querySelector("h1"); if (h) { clearInterval(t); r(h.textContent); } }, 100); })'); require(`@fugood/node-whisper-${process.platform}-${process.arch}`); console.log(`SMOKE OK: ${heading}`); app.exit(0); }
+    if (process.argv.includes('--smoke')) { await new Promise(r => win.webContents.isLoading() ? win.webContents.once('did-finish-load', r) : r()); const heading = await win.webContents.executeJavaScript('new Promise(r => { const t = setInterval(() => { const h = document.querySelector("h1"); if (h) { clearInterval(t); r(h.textContent); } }, 100); })'); require('sherpa-onnx-node'); console.log(`SMOKE OK: ${heading}`); app.exit(0); }
   }).catch(error => { dialog.showErrorBox('BuildrCalls could not start', error.message); app.exit(1); });
 }
 if (test) globalThis.buildrcalls = { get service() { return service; } };

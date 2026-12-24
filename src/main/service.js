@@ -15,7 +15,7 @@ const feeds = require('./feeds');
 const transcript = require('./transcript');
 const search = require('./search');
 const ai = require('./ai');
-const { MODELS, ModelStore, recommended } = require('./models');
+const { SpeechModel } = require('./models');
 const { Recorder } = require('./recorder');
 const { CallWindows } = require('./call-window');
 const { Transcriber } = require('./transcriber');
@@ -33,7 +33,7 @@ class Service {
     this.recorder = new Recorder({ workDir: this.file('in-progress'), serve });
     this.windows = new CallWindows({ allowLocal: test, getProfile: () => attendee.readProfile(this.file('attendee-profile.json')), onStatus: (id, text) => { if (text) this.windowStatus[id] = text; else delete this.windowStatus[id]; this.changed(false); } });
     this.transcriber = new Transcriber({ onChange: () => this.changed(false) });
-    this.models = new ModelStore({ dir: this.file('models'), fetch: (...a) => fetch(...a), onProgress: p => { this.download = p; this.changed(false); } });
+    this.speech = new SpeechModel({ dir: this.file('models'), fetch: (...a) => fetch(...a), onProgress: p => { this.download = p; this.changed(false); } });
     this.recorder.on('stopped', (id, result) => this.stopped(id, result).catch(e => this.toast(e.message)));
     this.recorder.on('silent', id => this.notify('No sound yet', `“${this.call(id)?.title}” is recording, but nothing has been heard for two minutes. Check that the call has started.`));
   }
@@ -59,7 +59,7 @@ class Service {
       version: app.getVersion(), platform: process.platform, timezone, defaults, prefs, series, now: Date.now(),
       calls: calls.map(c => ({ ...c, windowOpen: Boolean(this.windows.get(c.id)), windowStatus: this.windowStatus[c.id] || '', job: this.jobs[c.id] || null })),
       feeds: list.map(({ url, skipped, ...f }) => ({ ...f, host: url ? new URL(url).hostname : '' })),
-      live: this.recorder.status(), transcribing: this.transcriber.status(), models: this.models.list(), download: this.download,
+      live: this.recorder.status(), transcribing: this.transcriber.status(), speech: this.speech.status(), download: this.download,
       folder: this.folder(), aiReady: Boolean(this.key()), aiModels: ai.MODELS.map(({ id, name, note }) => ({ id, name, note })), platforms: PLATFORMS.map(p => p.name),
       screenAccess: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted', update: this.update
     };
@@ -264,7 +264,7 @@ class Service {
       }
       Object.assign(call, { file: done.file, seconds: done.seconds, bytes: done.bytes, status, error: note });
       this.notify('Recording saved', call.title, call.id);
-      if (this.prefs.autoTranscribe && this.model() && !this.closing) this.transcribe(call.id).catch(e => { if (e.message !== 'Transcription stopped.') this.toast(`${call.title}: ${e.message}`); });
+      if (this.prefs.autoTranscribe && this.speech.ready() && !this.closing) this.transcribe(call.id).catch(e => { if (e.message !== 'Transcription stopped.') this.toast(`${call.title}: ${e.message}`); });
     } catch (error) { Object.assign(call, { status: 'failed', error: error.message }); this.notify('Recording failed', `${call.title}: ${error.message}`, call.id); }
     this.changed();
   }
@@ -285,7 +285,7 @@ class Service {
       if (!MEDIA.includes(path.extname(file).slice(1).toLowerCase()) || this.data.calls.some(c => c.file === file)) continue;
       const { mtime, size } = fs.statSync(file), call = { id: randomUUID(), title: path.basename(file, path.extname(file)).slice(0, 100), platform: 'Added file', url: '', start: mtime.toISOString(), recordedAt: mtime.toISOString(), duration: 60, capture: 'window', status: 'complete', file, bytes: size, added: true };
       this.data.calls.push(call); ids.push(call.id);
-      if (this.prefs.autoTranscribe && this.model()) this.transcribe(call.id).catch(e => this.toast(`${call.title}: ${e.message}`));
+      if (this.prefs.autoTranscribe && this.speech.ready()) this.transcribe(call.id).catch(e => this.toast(`${call.title}: ${e.message}`));
     }
     this.changed(); return ids;
   }
@@ -333,15 +333,14 @@ class Service {
   }
 
   // ---- transcripts ----
-  model() { const id = this.prefs.speechModel; if (id && this.models.has(id)) return id; return MODELS.map(m => m.id).reverse().find(m => this.models.has(m)) || ''; }
   async transcribe(id) {
-    const call = this.recorded(id), model = this.model();
-    if (!model) throw Error('Download a speech model in Settings first.');
+    const call = this.recorded(id);
+    if (!this.speech.ready()) throw Error('Download the speech model in Settings first.');
     const result = await this.transcriber.add(id, async () => {
       if (!this.recorder.hasSoundFile(id)) await this.recorder.decode(id, `buildrcalls://app/media/${id}`);
-      return { file: this.recorder.paths(id).sound, model: this.models.path(model), language: this.prefs.language };
+      return { file: this.recorder.paths(id).sound, model: this.speech.dir };
     });
-    await this.useTranscript(call, { segments: transcript.tidy(result.segments), language: result.language, model });
+    await this.useTranscript(call, { segments: transcript.tidy(result.segments) });
   }
   async useTranscript(call, value) {
     await transcript.write(call.file, value); this.transcripts.set(call.id, value);
@@ -350,8 +349,8 @@ class Service {
     this.changed(); this.send('details', call.id);
     if (this.prefs.autoSummarise && this.key() && value.segments.length) await this.summarise(call.id).catch(e => this.toast(`${call.title}: ${e.message}`));
   }
-  async downloadModel(id) {
-    try { await this.models.download(id); this.prefs.speechModel = id; } finally { this.download = null; this.changed(); }
+  async downloadModel() {
+    try { await this.speech.download(); } finally { this.download = null; this.changed(); }
     // Catch up on anything recorded before the model was there.
     if (this.prefs.autoTranscribe) for (const c of this.data.calls) if (c.file && !c.transcribed && !c.added && fs.existsSync(c.file)) this.transcribe(c.id).catch(() => {});
   }
@@ -449,7 +448,7 @@ class Service {
   }
   async close() {
     this.closing = true; clearInterval(this.clock); clearInterval(this.meter); clearInterval(this.hourly);
-    this.transcriber.stopAll(); this.models.cancel();
+    this.transcriber.stopAll(); this.speech.cancel();
     const ids = [...this.recorder.live.keys()];
     await Promise.all(ids.map(id => this.recorder.stop(id)));
     for (let i = 0; i < 600 && this.data.calls.some(c => c.status === 'saving'); i++) await new Promise(r => setTimeout(r, 200));
@@ -462,7 +461,7 @@ class Service {
       recordNow: o => this.recordNow(o), stop: id => this.recorder.stop(id, { reason: 'user' }), pause: (id, on) => this.recorder.pause(id, on), extend: (id, m) => this.recorder.extend(id, Math.min(240, Math.max(5, Number(m) || 15))), bookmark: (id, label) => this.bookmark(id, label),
       invite: text => { const found = parseInvite(text, this.data.timezone); if (!found.url && !found.date) throw Error('No link or time was found in that text.'); return found; }, identify: url => identify(url), clash: c => conflict({ id: c.id, capture: c.capture, record: c.record, duration: Number(c.duration), start: toUtc(c.date, c.time, this.data.timezone, { strict: false }) }, this.data.calls)?.title || '',
       addFile: () => this.addFile(), search: q => this.search(q), updateCall: (id, c) => this.updateCall(id, c || {}), exportCall: (id, f) => this.exportCall(id, f), showFile: id => shell.showItemInFolder(this.recorded(id).file), checkFile: id => { this.recorded(id); },
-      transcribe: id => this.transcribe(id), cancelTranscribe: id => this.transcriber.cancel(id), downloadModel: id => this.downloadModel(id), cancelDownload: () => this.models.cancel(), removeModel: async id => { await this.models.remove(id); this.changed(); },
+      transcribe: id => this.transcribe(id), cancelTranscribe: id => this.transcriber.cancel(id), downloadModel: () => this.downloadModel(), cancelDownload: () => this.speech.cancel(), removeModel: async () => { await this.speech.remove(); this.changed(); },
       setKey: k => this.setKey(k), summarise: id => this.summarise(id), ask: o => this.ask(o),
       addFeed: o => this.addFeed(o), refreshFeeds: () => this.refreshFeeds(), importCalendar: () => this.importCalendar(), removeFeed: id => this.removeFeed(id),
       setPref: (k, v) => this.setPref(k, v), setZone: z => this.setZone(z), chooseFolder: () => this.chooseFolder(), readProfile: () => attendee.readProfile(this.file('attendee-profile.json')), saveProfile: p => attendee.saveProfile(this.file('attendee-profile.json'), p),
@@ -471,4 +470,4 @@ class Service {
     };
   }
 }
-module.exports = { Service, recommended };
+module.exports = { Service };

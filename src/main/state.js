@@ -4,10 +4,10 @@ const { identify, httpsLink } = require('./links');
 const { isTimeZone } = require('./time');
 const PREFS = {
   leadMinutes: 5, quality: 'standard', playAloud: true, microphone: false, overrunMinutes: 30, recordingFolder: '',
-  autoTranscribe: true, speechModel: '', language: 'en', autoSummarise: true, aiModel: 'claude-opus-5-6',
+  autoTranscribe: true, autoSummarise: true, aiModel: 'claude-opus-5-6',
   keepAwake: true, runInBackground: true, openAtLogin: false, notifications: true, checkUpdates: true
 };
-const CHOICES = { quality: ['small', 'standard', 'high'], leadMinutes: [1, 2, 5, 10, 15], overrunMinutes: [0, 15, 30, 60, 120], aiModel: ['claude-opus-5-6', 'claude-sonnet-5-6'], language: ['en', 'auto', 'ga', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'pl'], speechModel: ['', 'base', 'small', 'turbo'] };
+const CHOICES = { quality: ['small', 'standard', 'high'], leadMinutes: [1, 2, 5, 10, 15], overrunMinutes: [0, 15, 30, 60, 120], aiModel: ['claude-opus-5-6', 'claude-sonnet-5-6'] };
 
 function fresh(zone) { return { version: 2, timezone: isTimeZone(zone) ? zone : 'Etc/GMT', defaults: { time: '19:00', duration: 60 }, calls: [], series: [], feeds: [], prefs: { ...PREFS } }; }
 function setPref(prefs, key, value) {

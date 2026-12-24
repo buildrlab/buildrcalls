@@ -41,7 +41,7 @@ test('the recording plays, has a length and can be moved around in', async () =>
 });
 test('a transcript leads to a write-up, a to-do list, search, answers and jumps to the moment', async () => {
   const { page, service, videos } = run;
-  await service(s => { s.cachedKey = 'sk-ant-test'; }); await service((s, segments) => s.useTranscript(s.call('one'), { segments, language: 'en' }), SEGMENTS);
+  await service(s => { s.cachedKey = 'sk-ant-test'; }); await service((s, segments) => s.useTranscript(s.call('one'), { segments }), SEGMENTS);
   await page.getByText(WRITE_UP.headline).first().waitFor();
   assert.match(web.seen.at(-1).messages[0].content, /\[0:00\] Welcome everyone/); assert.equal(web.seen.at(-1).model, 'claude-opus-5-6');
   await page.getByRole('tab', { name: 'Transcript' }).click(); await page.locator('.line', { hasText: 'higher price' }).click();

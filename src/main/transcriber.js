@@ -7,7 +7,7 @@ const path = require('node:path');
 class Transcriber {
   constructor({ onChange }) { this.queue = []; this.jobs = new Map(); this.onChange = onChange; this.child = null; }
   status() { return Object.fromEntries([...this.jobs].map(([id, j]) => [id, { waiting: j !== this.queue[0], progress: j.progress }])); }
-  // prepare() returns { file, model, language } when the job's turn comes.
+  // prepare() returns { file, model } when the job's turn comes.
   add(id, prepare) {
     if (this.jobs.has(id)) return this.jobs.get(id).done;
     const job = { id, prepare, progress: 0 };
@@ -27,13 +27,13 @@ class Transcriber {
   }
   run(job, work) {
     return new Promise((resolve, reject) => {
-      const child = this.child = utilityProcess.fork(path.join(__dirname, 'whisper-worker.js'), [], { serviceName: 'BuildrCalls transcriber', stdio: 'ignore' });
+      const child = this.child = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [], { serviceName: 'BuildrCalls transcriber', stdio: 'ignore' });
       const end = (settle, value) => { this.child = null; settle(value); child.kill(); };
       child.on('message', m => {
         if (m.progress !== undefined) { job.progress = m.progress; this.onChange(); }
         else if (m.error) end(reject, Error(`Transcription failed: ${m.error}`)); else end(resolve, m.result);
       });
-      child.on('exit', () => end(reject, Error(job.cancelled ? 'Transcription stopped.' : 'Transcription stopped unexpectedly. A smaller speech model may work better on this computer.')));
+      child.on('exit', () => end(reject, Error(job.cancelled ? 'Transcription stopped.' : 'Transcription stopped unexpectedly. The computer may be short of memory. Close some apps and try again.')));
       // Leave some of the computer free, because another call may be recording.
       child.postMessage({ ...work, threads: Math.max(2, Math.min(8, Math.ceil(os.availableParallelism() / 2))) });
     });

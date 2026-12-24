@@ -17,7 +17,19 @@ const write = (recording, value) => writeJson(pathFor(recording), { version: 2, 
 const readSummary = recording => readJson(summaryPath(recording));
 const writeSummary = (recording, value) => writeJson(summaryPath(recording), { version: 1, ...value });
 
-// Whisper invents text over silence: bracketed sound labels, and one phrase repeated for minutes.
+// Turns the model's word pieces and their times into sentences, so each one can be clicked. A piece that starts a word
+// starts with a space. Long sentences are cut at a word, and a long pause always starts a new line.
+function sentences({ tokens = [], timestamps = [], durations = [] }, offset = 0, longest = 15, pause = 1.5) {
+  const out = []; let current = null;
+  tokens.forEach((raw, i) => {
+    const token = raw.replaceAll('▁', ' '), start = offset + timestamps[i], end = start + (durations[i] || 0.08), newWord = /^\s/.test(token);
+    if (current && newWord && (/[.?!]["”’]?$/.test(current.text) || end - current.start > longest || start - current.end > pause)) { out.push(current); current = null; }
+    if (current) { current.text += token; current.end = end; } else current = { start, end, text: token };
+  });
+  if (current) out.push(current);
+  return out;
+}
+// Models sometimes invent text over silence: bracketed sound labels, and one phrase repeated for minutes.
 const SOUND_LABEL = /^[\s♪]*([[(*][^\])*]*[\])*][\s♪.]*)*$/;
 function tidy(segments) {
   const kept = [];
@@ -65,4 +77,4 @@ function exportAs(format, { call, date, segments, summary, notes, bookmarks = []
     + part('Notes', notes)
     + part('Transcript', lines.map(([t, x]) => `**${t}** ${x}\n`));
 }
-module.exports = { read, write, readSummary, writeSummary, pathFor, summaryPath, tidy, clock, paragraphs, exportAs };
+module.exports = { read, write, readSummary, writeSummary, pathFor, summaryPath, sentences, tidy, clock, paragraphs, exportAs };

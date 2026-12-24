@@ -35,7 +35,7 @@ export function recording(root, id, startAt) {
   function transcribePrompt() {
     const job = app.state.transcribing[id];
     if (job) return h('div', { class: 'blank' }, h('p', {}, job.waiting ? 'Waiting for another transcript to finish.' : `Writing the transcript, ${Math.round(job.progress * 100)}% done. You can leave this page.`), h('progress', { max: 1, value: job.progress }), h('button', { onclick: act(() => request('cancelTranscribe', id)) }, 'Stop'));
-    if (!app.state.models.some(m => m.installed)) return h('div', { class: 'blank' }, h('p', {}, 'Transcripts need one download first. They are then made on this computer.'), h('button', { class: 'primary', onclick: () => app.go('settings', 'transcripts') }, 'Set up transcripts'));
+    if (!app.state.speech.installed) return h('div', { class: 'blank' }, h('p', {}, 'Transcripts need one download first. They are then made on this computer.'), h('button', { class: 'primary', onclick: () => app.go('settings', 'transcripts') }, 'Set up transcripts'));
     return h('div', { class: 'blank' }, h('p', {}, 'This recording has no transcript yet.'), h('button', { class: 'primary', onclick: act(() => request('transcribe', id)) }, 'Transcribe'));
   }
   const views = {

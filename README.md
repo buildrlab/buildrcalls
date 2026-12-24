@@ -9,7 +9,7 @@ A desktop app from BuildrLab that records the calls you can't sit through, then 
 - **Knows your calls.** Add them by hand, paste an invitation, import an `.ics` file, or connect a Google or Outlook calendar. Calls can repeat.
 - **Joins and records by itself.** It opens each call a few minutes early and records on time, with the window hidden if you like. Calls that open inside BuildrCalls are recorded one window at a time, so two can overlap and nothing else on your screen is captured.
 - **Handles things going wrong.** It keeps the computer awake for a call that is due, carries on if a call runs over, stops when the call goes quiet, and rescues the recording if the app or computer is cut off.
-- **Writes the transcript on your computer.** Nothing is uploaded, and there is nothing else to install. You download a speech model once from Settings.
+- **Writes the transcript on your computer.** Nothing is uploaded, and there is nothing else to install. You download one speech model from Settings.
 - **Writes it up with Claude, if you want.** Summary, main points, to-do list and chapters, each linked to the moment in the video. Ask questions about one call or all of them.
 - **Finds anything.** Search every word said in every call, bookmark moments, keep notes, and save copies as Markdown, text or subtitles.
 
@@ -44,7 +44,7 @@ npm start
 The app shows these steps when they apply, with instructions beside each box.
 
 1. **Add a call**, then use **Record now** on something short and play it back before you rely on it.
-2. **Turn on transcripts** in Settings by downloading a speech model (148 to 574 MB).
+2. **Turn on transcripts** in Settings by downloading the speech model once (672 MB). It understands English and 24 other European languages.
 3. **Add a Claude API key** in Settings if you want write-ups and answers. It is paid for by use. An hour's call usually costs 5 to 20 cents.
 4. **Connect a calendar** in Settings, using the private address your calendar gives you.
 5. **On a Mac,** allow Screen & System Audio Recording only if you record calls in the Zoom, Meet or Teams apps.
@@ -73,7 +73,7 @@ To keep recordings in Google Drive, choose a folder inside Google Drive for desk
 Recordings, transcripts, write-ups and your calendar stay on your computer, in the folder you choose. There is no account and no tracking. The app connects only to:
 
 - the calls you add, and the calendars you connect
-- Hugging Face, once, to download a speech model
+- Hugging Face, once, to download the speech model
 - Anthropic, if you add a Claude API key. It receives the transcript, your notes, and the call's name and date, never the video or sound
 - GitHub, to see if there is a newer version. You can turn this off
 
@@ -95,3 +95,7 @@ npm run dist:mac  # or dist:win, on that kind of computer
 | `test` | Quick checks in `unit`, the running app in `e2e` |
 
 Pull requests go into `dev`. GitHub builds and starts the real Mac and Windows apps on each one. To release, set the version in `package.json`, merge to `main` and push a matching tag such as `v1.0.0`.
+
+## Credits
+
+Speech recognition uses [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0), converted for and run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0).

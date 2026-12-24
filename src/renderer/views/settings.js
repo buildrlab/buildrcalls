@@ -5,12 +5,12 @@ const section = (id, title, intro, ...body) => h('section', { id: 'settings-' + 
 let profile = null;
 
 export function settings(root, where) {
-  const { state } = app, mac = state.platform === 'darwin', installed = state.models.filter(m => m.installed);
+  const { state } = app, mac = state.platform === 'darwin';
   const zones = ['Etc/GMT', ...Intl.supportedValuesOf('timeZone')]; if (!zones.includes(state.timezone)) zones.unshift(state.timezone);
-  const model = m => h('div', { class: 'item' }, h('div', {}, h('strong', {}, m.name, m.recommended && h('span', { class: 'badge' }, 'Suggested for this computer')), h('p', {}, `${m.note} ${m.megabytes} MB.`)),
-    state.download?.id === m.id ? h('div', { class: 'item-side' }, h('progress', { max: state.download.total || 1, value: state.download.done }), h('button', { onclick: act(() => request('cancelDownload')) }, 'Stop'))
-      : m.installed ? h('div', { class: 'actions' }, state.prefs.speechModel === m.id || installed.length === 1 ? h('span', { class: 'badge done' }, 'In use') : h('button', { onclick: act(() => request('setPref', 'speechModel', m.id)) }, 'Use this'), h('button', { class: 'quiet', onclick: act(() => request('removeModel', m.id)) }, 'Remove'))
-        : h('button', { disabled: Boolean(state.download), onclick: act(() => request('downloadModel', m.id), 'Ready to transcribe.') }, 'Download'));
+  const speech = h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Speech model'), h('p', {}, `${state.speech.megabytes} MB, downloaded once. It works out the language: English and 24 other European languages.`)),
+    state.download ? h('div', { class: 'item-side' }, h('progress', { max: state.download.total || 1, value: state.download.done }), h('button', { onclick: act(() => request('cancelDownload')) }, 'Stop'))
+      : state.speech.installed ? h('div', { class: 'actions' }, h('span', { class: 'badge done' }, 'Ready'), h('button', { class: 'quiet', onclick: act(() => request('removeModel')) }, 'Remove'))
+        : h('button', { class: 'primary', onclick: act(() => request('downloadModel'), 'Ready to transcribe.') }, 'Download'));
   const key = h('input', { type: 'password', placeholder: 'sk-ant-…', 'aria-label': 'Claude API key', autocomplete: 'off', data: { key: 'claude-key' } });
   const address = h('input', { type: 'url', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', 'aria-label': 'Calendar address', data: { key: 'feed-url' } }), label = h('input', { placeholder: 'Name, such as Work', 'aria-label': 'Calendar name', maxlength: 60, data: { key: 'feed-name' } });
   const found = r => r && toast(r.added ? `${r.added} ${r.added === 1 ? 'call' : 'calls'} added.` : 'Read. No new events with a join link in the next eight weeks.');
@@ -25,8 +25,7 @@ export function settings(root, where) {
       choice('overrunMinutes', 'If a call runs over, keep recording for up to', [[0, 'Stop on time'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours']], 'It stops sooner once nobody has spoken for a minute and a half.'),
       pref('playAloud', 'Play calls aloud while they record', 'Turn off to record calls silently in the background.'), pref('microphone', 'Include my microphone', 'Adds your own voice to recordings.'),
       mac && h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Screen recording permission'), h('p', {}, state.screenAccess === 'granted' ? 'Allowed.' : 'Only needed for calls that record your whole screen. After allowing it, quit and reopen BuildrCalls.')), h('button', { onclick: act(() => request('openScreenSettings')) }, 'Open settings'))),
-    section('transcripts', 'Transcripts', 'Made on this computer. Your recordings are not uploaded to be transcribed.', state.models.map(model), pref('autoTranscribe', 'Transcribe every recording', 'Starts as soon as a call ends.'),
-      choice('language', 'Language spoken', [['en', 'English'], ['auto', 'Work it out'], ['ga', 'Irish'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['pl', 'Polish']])),
+    section('transcripts', 'Transcripts', 'Made on this computer. Your recordings are not uploaded to be transcribed.', speech, pref('autoTranscribe', 'Transcribe every recording', 'Starts as soon as a call ends.')),
     section('claude', 'Write-ups from Claude', 'Claude reads the transcript, your notes and the call’s name and date. The video and sound are never sent.',
       state.aiReady ? h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'API key saved'), h('p', {}, 'Kept in this computer’s secure storage.')), h('button', { class: 'quiet', onclick: act(() => request('setKey', ''), 'Key removed.') }, 'Remove'))
         : h('form', { onsubmit: e => { e.preventDefault(); act(() => request('setKey', key.value), 'Claude is ready.')({ currentTarget: e.submitter }); } }, h('strong', {}, 'Add an API key'), h('ol', {}, h('li', {}, h('button', { type: 'button', class: 'link', onclick: act(() => request('openPage', 'keys')) }, 'Open the API keys page'), ' and sign in.'), h('li', {}, 'Choose Create key, name it BuildrCalls, and copy it.'), h('li', {}, 'Paste it here.')), h('div', { class: 'inline' }, key, h('button', { class: 'primary' }, 'Check and save')), h('p', { class: 'muted small' }, 'A key is paid for by use. Some Claude plans include monthly credit for this. ', h('button', { type: 'button', class: 'link', onclick: act(() => request('openPage', 'credits')) }, 'See how to link it'), '.')),

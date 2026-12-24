@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 const ROOT = path.join(__dirname, '../..');
+// Eleven seconds of President Kennedy's 1961 inaugural address, which is in the public domain.
+const SPEECH = path.join(ROOT, 'test/fixtures/speech.ogg');
 
 // A call page that plays one steady note, so a recording can be checked for which call it holds.
 const callPage = hz => `<!doctype html><title>Call ${hz}</title><body style="margin:0;background:hsl(${hz % 360} 45% 24%);color:#fff;font:600 90px sans-serif;display:grid;place-items:center;height:100vh"><div id="t"></div><script>const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=${hz};g.gain.value=.25;o.connect(g).connect(a.destination);o.start();setInterval(()=>t.textContent=((performance.now()/1000).toFixed(1)),100)</script>`;
@@ -15,6 +17,8 @@ async function servers({ reply }) {
   const server = http.createServer((req, res) => {
     const call = /^\/call\/(\d+)/.exec(req.url);
     if (call) { res.setHeader('content-type', 'text/html'); return res.end(callPage(Number(call[1]))); }
+    if (req.url === '/speech') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><title>Speech</title><h1>Speech</h1><audio src="/speech.ogg" autoplay></audio>'); }
+    if (req.url === '/speech.ogg') { res.setHeader('content-type', 'audio/ogg'); return res.end(fs.readFileSync(SPEECH)); }
     if (req.url.startsWith('/v1/messages')) {
       let body = ''; req.on('data', d => { body += d; }); req.on('end', () => {
         const request = JSON.parse(body), text = reply(request); seen.push(request);
@@ -48,4 +52,4 @@ function note(file, hz) {
   for (let i = 0; i < n; i++) { const v = wav.readInt16LE((i + 16000) * 2) / 32768 + k * a - b; b = a; a = v; }
   return Math.sqrt(a * a + b * b - k * a * b) / n * 2;
 }
-module.exports = { servers, tempDir, launch, until, note };
+module.exports = { SPEECH, servers, tempDir, launch, until, note };

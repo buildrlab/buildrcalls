@@ -22,7 +22,7 @@ function hero(call) {
 function setup() {
   const { state } = app, needs = [], next = upcoming();
   if (state.platform === 'darwin' && state.screenAccess !== 'granted' && next.some(c => c.capture === 'screen' && c.record !== false)) needs.push(['Allow screen recording', 'A call coming up records your screen, and macOS has not allowed that yet.', 'Open settings', act(() => request('openScreenSettings'))]);
-  if (!state.models.some(m => m.installed) && !state.download) { const m = state.models.find(m => m.recommended); needs.push(['Turn on transcripts', `One download of ${m.megabytes} MB. After that, transcripts are made on this computer.`, 'Download', act(() => request('downloadModel', m.id), 'Transcripts are on.')]); }
+  if (!state.speech.installed && !state.download) needs.push(['Turn on transcripts', `One download of ${state.speech.megabytes} MB. After that, transcripts are made on this computer.`, 'Download', act(() => request('downloadModel'), 'Transcripts are on.')]);
   if (state.download) needs.push(['Downloading the speech model', `${Math.round(state.download.done / 1e6)} of ${Math.round(state.download.total / 1e6)} MB`, 'Stop', act(() => request('cancelDownload'))]);
   if (!state.aiReady) needs.push(['Turn on write-ups', 'Claude can summarise each call, list what to do, and answer questions. It needs an API key.', 'Set up', () => app.go('settings', 'claude')]);
   return needs.length ? h('section', {}, h('h2', {}, 'Finish setting up'), h('div', { class: 'card list' }, needs.map(([title, text, label, run]) => h('div', { class: 'item' }, h('div', {}, h('strong', {}, title), h('p', {}, text)), h('button', { onclick: run }, label))))) : null;
