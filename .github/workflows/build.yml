@@ -38,6 +38,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # A test Mac that has just started is busy with its own housekeeping: 59 jobs waiting for 3 cores in one run. Sound
+      # skips on it before BuildrCalls hears any, so wait until it has settled, for up to eight minutes.
+      - name: Wait for the Mac to settle
+        if: runner.os == 'macOS'
+        run: |
+          for i in $(seq 48); do
+            load=$(sysctl -n vm.loadavg | awk '{ print int($2) }'); echo "load $load"
+            if [ "$load" -lt "$(sysctl -n hw.ncpu)" ]; then exit 0; fi
+            sleep 10
+          done
       - name: Drive the app, and transcribe real speech
         run: npm run test:e2e
         env:
