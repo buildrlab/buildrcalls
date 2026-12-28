@@ -31,7 +31,8 @@ test('two overlapping calls open and record by themselves, each with only its ow
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
   const skipped = await service(async s => { const found = {}; for (const id of ['one', 'two']) found[id] = await s.windows.get(id).webContents.executeJavaScript('JSON.stringify(a.playbackStats)'); return found; });
-  t.diagnostic(`the calls’ own sound: ${JSON.stringify(skipped)}; processor use: ${load}`);
+  const busy = process.platform === 'darwin' ? require('node:child_process').execFileSync('ps', ['-Aceo', 'pcpu,comm', '-r']).toString().split('\n').slice(1, 9).map(l => l.trim()).join(', ') : '';
+  t.diagnostic(`the calls’ own sound: ${JSON.stringify(skipped)}; processor use: ${load}; whole computer: ${require('node:os').loadavg().map(n => n.toFixed(1))} on ${require('node:os').cpus().length} cores: ${busy}`);
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
