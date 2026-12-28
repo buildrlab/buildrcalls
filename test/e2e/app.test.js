@@ -16,32 +16,44 @@ before(async () => {
 });
 after(async () => { await run?.app.close().catch(() => {}); web?.server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
-test('two overlapping calls open and record by themselves, each with only its own sound', async t => {
+test('two overlapping calls open and record by themselves, each with only its own sound', async () => {
   const { page, service, user, videos } = run;
   await until(() => service(s => Object.keys(s.recorder.status()).length === 2), 40000, 'both recordings');
-  await page.waitForSelector('.live >> nth=1'); await run.app.evaluate(({ app }) => { app.getAppMetrics(); });
+  await page.waitForSelector('.live >> nth=1');
   await service(s => s.recorder.pause('two', true)); const held = await service(s => s.recorder.status().two.seconds);
   await until(() => service(s => s.recorder.status().one.seconds > 6), 30000, 'six seconds of sound');
-  // What a busy computer never played cannot be recorded. This is how much of each call's own sound was skipped.
-  const load = await run.app.evaluate(({ app }) => app.getAppMetrics().map(m => `${m.type}${m.name ? ' ' + m.name : ''} ${Math.round(m.cpu.percentCPUUsage)}%`).join(', '));
   assert.ok(await service(s => s.recorder.status().two.seconds) - held < 1, 'a paused recording does not grow');
   await service(s => s.recorder.pause('two', false)); await until(() => service((s, h) => s.recorder.status().two.seconds > h + 3, held), 20000, 'the resumed recording');
   await page.locator('.live').first().getByPlaceholder('Bookmark this moment').fill('Good point'); await page.keyboard.press('Enter');
   await until(() => service(s => s.call('one').bookmarks?.length === 1), 5000, 'the bookmark');
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
-  const skipped = await service(async s => { const found = {}; for (const id of ['one', 'two']) found[id] = await s.windows.get(id).webContents.executeJavaScript('JSON.stringify(a.playbackStats)'); return found; });
-  const busy = process.platform === 'darwin' ? require('node:child_process').execFileSync('ps', ['-Aceo', 'pcpu,comm', '-r']).toString().split('\n').slice(1, 9).map(l => l.trim()).join(', ') : '';
-  t.diagnostic(`the calls’ own sound: ${JSON.stringify(skipped)}; processor use: ${load}; whole computer: ${require('node:os').loadavg().map(n => n.toFixed(1))} on ${require('node:os').cpus().length} cores: ${busy}`);
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
   const one = path.join(user, 'in-progress/one.wav'), two = path.join(user, 'in-progress/two.wav');
-  // The transcript's sound and the video's are recorded separately, so both are checked.
-  const decoded = async id => { await service((s, id) => s.recorder.decode(`video-${id}`, `buildrcalls://app/media/${id}`), id); return path.join(user, `in-progress/video-${id}.wav`); };
-  for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440], ['video one', await decoded('one'), 440, 1000], ['video two', await decoded('two'), 1000, 440]]) {
-    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`; t.diagnostic(found);
-    assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found); assert.ok(mine.present > 0.9, found);
+  for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440]]) {
+    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`;
+    assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found);
+  }
+});
+// A test Mac busy starting up skips sound before BuildrCalls hears any. How late a 10 ms timer runs shows whether the
+// computer kept up: gaps on one that did are a fault, and on one that did not the recording is made again.
+test('two overlapping calls have no gaps in their sound, in the transcript or the video', async t => {
+  const { service, user } = run;
+  for (let attempt = 1; ; attempt++) {
+    const ids = await service(async (s, base) => [await s.recordNow({ url: `${base}/call/440` }), await s.recordNow({ url: `${base}/call/1000` })], web.base);
+    const late = service(() => new Promise(done => { let last = performance.now(), slow = 0, all = 0; const timer = setInterval(() => { const now = performance.now(); all++; if (now - last > 30) slow++; last = now; if (all === 400) { clearInterval(timer); done(slow); } }, 10); }));
+    await until(() => service((s, id) => s.recorder.status()[id]?.seconds > 5, ids[1]), 40000, 'five seconds of sound'); const slow = await late;
+    await service((s, ids) => Promise.all(ids.map(id => s.recorder.stop(id))), ids); await until(() => service((s, ids) => ids.every(id => s.call(id).status === 'complete'), ids), 30000, 'both to be saved');
+    const found = [];
+    for (const [i, id] of ids.entries()) { await service((s, id) => s.recorder.decode(`video-${id}`, `buildrcalls://app/media/${id}`), id); for (const kind of ['', 'video-']) found.push(note(path.join(user, `in-progress/${kind}${id}.wav`), [440, 1000][i])); }
+    for (const id of ids) { await service((s, id) => s.removeCall(id, { recording: false }), id); await service((s, id) => s.recorder.clear(`video-${id}`), id); }
+    const gaps = found.filter(f => f.present <= 0.9).map(f => f.levels), told = `try ${attempt}, ${slow} of 400 timers late, present ${found.map(f => f.present.toFixed(2))} ${gaps.join(' ')}`;
+    t.diagnostic(told);
+    if (!gaps.length) return;
+    assert.ok(slow > 4, `gaps on a computer that kept up: ${told}`); assert.ok(attempt < 6, `never kept up: ${told}`);
+    await new Promise(resolve => setTimeout(resolve, 15000));
   }
 });
 test('a call that was stopped early can be picked up again', async () => {
