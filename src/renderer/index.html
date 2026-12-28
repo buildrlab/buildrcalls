@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BuildrCalls</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<aside>
+  <div class="brand"><img src="assets/buildrlab-logo.svg" alt="BuildrLab"><strong>BuildrCalls</strong></div>
+  <nav aria-label="Main">
+    <button data-view="today">Today</button>
+    <button data-view="calendar">Calendar</button>
+    <button data-view="library">Library</button>
+    <button data-view="settings">Settings</button>
+  </nav>
+  <div class="side-actions"><button class="primary" id="add">Add a call</button><button id="record">Record now</button></div>
+</aside>
+<main><div id="live" aria-label="Recording now"></div><div id="view" tabindex="-1"></div></main>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,7 +1,8 @@
 node_modules/
+dist/
 .DS_Store
-
 .models/
 *.webm
+*.wav
 *.transcript.json
-dist/
+*.summary.json

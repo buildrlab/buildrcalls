@@ -2,6 +2,7 @@
   <defs>
     <style>
       .st0 { fill: #a44fed; }
+      @media (prefers-color-scheme: dark) { path { fill: #f1ecf6; } path.st0 { fill: #b88af5; } }
     </style>
   </defs>
   <g>
