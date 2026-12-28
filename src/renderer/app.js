@@ -1,4 +1,4 @@
-import { h, app, act, request, toast, until, clock } from './ui.js';
+import { h, app, act, request, toast, until, clock, stopCall } from './ui.js';
 import { callForm, recordForm } from './forms.js';
 import { today } from './views/today.js';
 import { calendar } from './views/calendar.js';
@@ -35,7 +35,7 @@ function drawLive() {
     bar.replaceChildren(...calls.map(c => {
       const paused = app.state.live[c.id]?.paused, length = h('span', { class: 'length' }), level = h('meter', { min: 0, max: 1, 'aria-label': 'Sound level' }), hint = h('span', { class: 'hint' }), mark = h('input', { placeholder: 'Bookmark this moment', 'aria-label': 'Bookmark this moment', maxlength: 200, onkeydown: e => { if (e.key === 'Enter') { request('bookmark', c.id, mark.value).then(() => toast('Bookmarked.'), x => toast(x.message, 'error')); mark.value = ''; } } });
       meters.set(c.id, { length, level, hint });
-      return h('div', { class: `live${paused ? ' paused' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'live-name' }, h('strong', {}, c.title), hint), length, level, mark, h('div', { class: 'actions' }, c.capture === 'window' && c.url && h('button', { onclick: act(() => request('joinCall', c.id)) }, 'Show call'), h('button', { onclick: act(() => request('extend', c.id, 15), 'Fifteen minutes added.') }, 'Add 15 min'), h('button', { onclick: act(() => request('pause', c.id, !paused).then(() => { app.state.live[c.id].paused = !paused; drawLive(); })) }, paused ? 'Resume' : 'Pause'), h('button', { class: 'stop', onclick: act(() => request('stop', c.id)) }, 'Stop')));
+      return h('div', { class: `live${paused ? ' paused' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'live-name' }, h('strong', {}, c.title), hint), length, level, mark, h('div', { class: 'actions' }, c.capture === 'window' && c.url && h('button', { onclick: act(() => request('joinCall', c.id)) }, 'Show call'), h('button', { onclick: act(() => request('extend', c.id, 15), 'Fifteen minutes added.') }, 'Add 15 min'), h('button', { onclick: act(() => request('pause', c.id, !paused).then(() => { app.state.live[c.id].paused = !paused; drawLive(); })) }, paused ? 'Resume' : 'Pause'), h('button', { class: 'stop', onclick: act(stopCall(c)) }, 'Stop')));
     }));
   }
   for (const [id, m] of meters) {

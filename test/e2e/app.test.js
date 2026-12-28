@@ -26,7 +26,9 @@ test('two overlapping calls open and record by themselves, each with only its ow
   await service(s => s.recorder.pause('two', false)); await until(() => service((s, h) => s.recorder.status().two.seconds > h + 3, held), 20000, 'the resumed recording');
   await page.locator('.live').first().getByPlaceholder('Bookmark this moment').fill('Good point'); await page.keyboard.press('Enter');
   await until(() => service(s => s.call('one').bookmarks?.length === 1), 5000, 'the bookmark');
-  await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await service(s => s.recorder.stop('two'));
+  await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
+  await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
   const one = path.join(user, 'in-progress/one.wav'), two = path.join(user, 'in-progress/two.wav');
@@ -34,6 +36,14 @@ test('two overlapping calls open and record by themselves, each with only its ow
     const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`;
     assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found); assert.ok(mine.present > 0.9, found);
   }
+});
+test('a call that was stopped early can be picked up again', async () => {
+  const { page, service } = run;
+  await page.locator('nav [data-view=today]').click(); await page.getByRole('button', { name: 'Record the rest' }).first().click();
+  const part = await until(() => service(s => s.data.calls.find(c => c.title.endsWith('(part 2)') && s.recorder.status()[c.id]?.seconds > 1)), 30000, 'the second part');
+  assert.equal(part.url, await service((s, title) => s.data.calls.find(c => c.title === title).url, part.title.replace(' (part 2)', '')));
+  await service((s, id) => s.recorder.stop(id), part.id); await until(() => service((s, id) => s.call(id).status === 'complete', part.id), 30000, 'the second part to be saved');
+  await page.waitForFunction(() => !document.querySelector('.live')); assert.equal(await page.getByRole('button', { name: 'Record the rest' }).count(), 1, 'only the latest part is offered'); await service((s, id) => s.removeCall(id), part.id);
 });
 test('the recording plays, has a length and can be moved around in', async () => {
   const { page } = run;

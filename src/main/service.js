@@ -256,7 +256,7 @@ class Service {
     if (reason === 'done') this.windows.close(id);
     // Something broke while the call is still on: save this part, then pick the call up again.
     if (error && !this.closing && Date.now() < endOf(call) - 60000 && !call.manual && (call.attempts || 0) < MAX_ATTEMPTS) this.data.calls.push({ ...template(call), id: randomUUID(), start: call.start, attempts: (call.attempts || 0) + 1, status: 'opening' });
-    const note = error ? `The recording stopped early: ${error}` : reason === 'disk' ? 'The recording stopped because the disk was nearly full.' : !heard && bytes ? 'No sound was heard in this recording.' : '';
+    const note = error ? `The recording stopped early: ${error}` : reason === 'disk' ? 'The recording stopped because the disk was nearly full.' : reason === 'closed' && call.capture === 'screen' ? 'Your computer stopped sharing its screen, so the recording ended. If you did not do that, check nothing pressed “Stop sharing”.' : !heard && bytes ? 'No sound was heard in this recording.' : '';
     await this.save(call, { note, status: error ? 'interrupted' : 'complete' });
   }
   async save(call, { note = '', status = 'interrupted' } = {}) {

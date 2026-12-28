@@ -89,6 +89,14 @@ export function status(call) {
   return { scheduled: call.record === false ? ['', 'Reminder only'] : ['ready', 'Will record'], opening: ['ready', 'Open, waiting to start'], recording: ['live', 'Recording'], saving: ['working', 'Saving'], complete: call.transcribed ? ['done', 'Transcribed'] : ['', 'Recorded'], interrupted: ['warn', 'Part recorded'], failed: ['bad', 'Recording failed'], missed: ['bad', 'Missed'], attended: ['', 'Finished'] }[call.status] || ['', ''];
 }
 export function badge(call) { const [kind, text] = status(call); return text && h('span', { class: `badge ${kind}` }, text); }
+// Stopping early cannot be undone, so it is checked. Near the end of the call it stops at once.
+export function stopCall(call) {
+  return async () => {
+    const end = app.state.live[call.id]?.plannedEnd;
+    if (end - Date.now() > 120000 && !await confirmBox(`Stop recording “${call.title}”?`, `It is set to record until ${time(end)}. What is recorded so far is kept.`, [['Keep recording', null], ['Stop recording', true, 'danger']])) return false;
+    await request('stop', call.id); return true;
+  };
+}
 export function removeCall(call) {
   return async () => {
     const options = [];

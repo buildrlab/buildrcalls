@@ -18,6 +18,13 @@ function hero(call) {
     h('p', { class: 'plan' }, call.record === false ? 'BuildrCalls will open this on time. It will not record it.' : call.capture === 'screen' ? `Your browser opens it ${app.state.prefs.leadMinutes} min early. Join, then leave it on your main screen.` : `Opens by itself ${app.state.prefs.leadMinutes} min early and records in the background.`),
     call.windowStatus && h('p', { class: 'note warn' }, call.windowStatus), call.error && h('p', { class: 'note bad' }, call.error), callActions(call));
 }
+const nextPart = title => { const [, name, part] = title.match(/^(.*?)(?: \(part (\d+)\))?$/); return `${name.slice(0, 88)} (part ${Number(part || 1) + 1})`; };
+// A recording that ended well before its call was due to finish, for as long as the call may still be on.
+function stillOn(list, now) {
+  const calls = app.state.calls.some(c => ['recording', 'saving'].includes(c.status)) ? [] : list.filter(c => c.recordedAt && c.seconds && Date.parse(c.start) + c.duration * 60000 - Math.max(now, Date.parse(c.recordedAt) + c.seconds * 1000) > 120000 && !list.some(l => l.recordedAt > c.recordedAt));
+  return calls.length ? h('section', {}, h('h2', {}, 'Stopped early'), h('div', { class: 'card list' }, calls.map(c => h('div', { class: 'item' }, h('div', {}, h('strong', {}, c.title), h('p', {}, `Due to finish at ${time(Date.parse(c.start) + c.duration * 60000)}. Still on? Record the rest as a new recording.`)),
+    h('button', { data: { key: 'rest-' + c.id }, onclick: act(() => request('recordNow', { url: c.capture === 'window' ? c.url : '', title: nextPart(c.title), minutes: Math.ceil((Date.parse(c.start) + c.duration * 60000 - Date.now()) / 60000) }), 'Recording.') }, 'Record the rest'))))) : null;
+}
 // Only what still needs doing is listed, with the button that does it.
 function setup() {
   const { state } = app, needs = [], next = upcoming();
@@ -44,7 +51,7 @@ export function today(root) {
   root.replaceChildren(h('header', {}, h('h1', {}, 'Today'), h('p', {}, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: app.state.timezone }).format(now) + `, ${zoneName()}`)),
     hero(next[0]),
     ...[missed.length ? h('section', {}, h('h2', {}, 'Not recorded'), h('div', { class: 'card list' }, missed.map(c => h('div', { class: 'item' }, h('div', {}, h('strong', {}, c.title), h('p', {}, `${relativeDay(c.start)} at ${time(c.start)}. ${c.error || ''}`)), h('button', { class: 'quiet', onclick: act(() => request('removeCall', c.id)) }, 'Dismiss'))))) : null,
-      setup(), todos(6),
+      stillOn(list, now), setup(), todos(6),
       next.length > 1 ? h('section', {}, h('h2', {}, 'Coming up'), h('div', { class: 'card list' }, next.slice(1, 6).map(c => h('button', { class: 'item recording', data: { key: 'up-' + c.id }, onclick: () => app.go('calendar', c.start) }, h('div', {}, h('strong', {}, c.title), h('p', {}, `${c.platform}, ${minutes(c.duration)}`)), h('div', { class: 'item-side' }, h('span', {}, `${relativeDay(c.start)} ${time(c.start)}`), badge(c)))))) : null,
       list.length ? h('section', {}, h('h2', {}, 'Latest recordings'), h('div', { class: 'card list' }, list.slice(0, 5).map(c => recordingRow(c)))) : null,
       !next.length && !list.length ? h('section', { class: 'empty' }, h('p', {}, 'Want to see it work first? Record any web page or your screen for a minute.'), h('button', { onclick: recordForm }, 'Try a recording')) : null].filter(Boolean));
