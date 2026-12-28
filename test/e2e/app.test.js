@@ -22,12 +22,16 @@ test('two overlapping calls open and record by themselves, each with only its ow
   await page.waitForSelector('.live >> nth=1');
   await service(s => s.recorder.pause('two', true)); const held = await service(s => s.recorder.status().two.seconds);
   await until(() => service(s => s.recorder.status().one.seconds > 6), 30000, 'six seconds of sound');
+  // What a busy computer never played cannot be recorded. This is how much of each call's own sound was skipped.
+  const load = await run.app.evaluate(({ app }) => app.getAppMetrics().map(m => `${m.type}${m.name ? ' ' + m.name : ''} ${Math.round(m.cpu.percentCPUUsage)}%`).join(', '));
   assert.ok(await service(s => s.recorder.status().two.seconds) - held < 1, 'a paused recording does not grow');
   await service(s => s.recorder.pause('two', false)); await until(() => service((s, h) => s.recorder.status().two.seconds > h + 3, held), 20000, 'the resumed recording');
   await page.locator('.live').first().getByPlaceholder('Bookmark this moment').fill('Good point'); await page.keyboard.press('Enter');
   await until(() => service(s => s.call('one').bookmarks?.length === 1), 5000, 'the bookmark');
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
+  const skipped = await service(async s => { const found = {}; for (const id of ['one', 'two']) found[id] = await s.windows.get(id).webContents.executeJavaScript('JSON.stringify(a.playbackStats)'); return found; });
+  t.diagnostic(`the calls’ own sound: ${JSON.stringify(skipped)}; processor use: ${load}`);
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
