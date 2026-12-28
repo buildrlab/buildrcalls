@@ -19,7 +19,7 @@ after(async () => { await run?.app.close().catch(() => {}); web?.server.close();
 test('two overlapping calls open and record by themselves, each with only its own sound', async t => {
   const { page, service, user, videos } = run;
   await until(() => service(s => Object.keys(s.recorder.status()).length === 2), 40000, 'both recordings');
-  await page.waitForSelector('.live >> nth=1');
+  await page.waitForSelector('.live >> nth=1'); await run.app.evaluate(({ app }) => { app.getAppMetrics(); });
   await service(s => s.recorder.pause('two', true)); const held = await service(s => s.recorder.status().two.seconds);
   await until(() => service(s => s.recorder.status().one.seconds > 6), 30000, 'six seconds of sound');
   // What a busy computer never played cannot be recorded. This is how much of each call's own sound was skipped.

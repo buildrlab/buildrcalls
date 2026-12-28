@@ -11,7 +11,8 @@ const ROOT = path.join(__dirname, '../..');
 const SPEECH = path.join(ROOT, 'test/fixtures/speech.ogg');
 
 // A call page that plays one steady note, so a recording can be checked for which call it holds.
-const callPage = hz => `<!doctype html><title>Call ${hz}</title><body style="margin:0;background:hsl(${hz % 360} 45% 24%);color:#fff;font:600 90px sans-serif;display:grid;place-items:center;height:100vh"><div id="t"></div><script>const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=${hz};g.gain.value=.25;o.connect(g).connect(a.destination);o.start();setInterval(()=>t.textContent=((performance.now()/1000).toFixed(1)),100)</script>`;
+// It buffers its sound as a webinar's video does. With the shortest buffer, a slow computer skips before we ever hear it.
+const callPage = hz => `<!doctype html><title>Call ${hz}</title><body style="margin:0;background:hsl(${hz % 360} 45% 24%);color:#fff;font:600 90px sans-serif;display:grid;place-items:center;height:100vh"><div id="t"></div><script>const a=new AudioContext({latencyHint:'playback'}),o=a.createOscillator(),g=a.createGain();o.frequency.value=${hz};g.gain.value=.25;o.connect(g).connect(a.destination);o.start();setInterval(()=>t.textContent=((performance.now()/1000).toFixed(1)),100)</script>`;
 const sse = events => events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 async function servers({ reply }) {
   const seen = [];
