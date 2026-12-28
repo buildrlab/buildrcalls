@@ -1,83 +1,103 @@
 # BuildrCalls
 
-A BuildrLab desktop prototype for planning calls, recording your screen and reviewing conversations with an offline transcript. Built with Electron and [whisper.cpp](https://github.com/ggml-org/whisper.cpp); no transcription account or API key is needed.
+A desktop app from BuildrLab that records the calls you can't sit through, then turns them into a transcript, a summary and a to-do list you can search and ask questions about. For Mac and Windows.
 
-**Early prototype:** unattended admission and recording are not guaranteed. A host may need to admit you or approve recording. Test the recording, audio and platform-specific joining flow before depending on it.
+![A recorded call with its write-up beside the video](docs/recording.png)
 
-## Features
+## What it does
 
-- Month-view calendar with a configurable time zone and remembered scheduling defaults.
-- Open a call link five minutes early; WebinarJam links open in a separate app window that attempts to start playback. Record the first display and available system audio at the scheduled time.
-- Play recordings from the calendar; select transcript timestamps to jump to that point.
-- Transcribe recordings locally with whisper.cpp and FFmpeg. The model is downloaded once; subsequent transcription runs offline.
-- Save recordings and transcripts into a folder synced by Google Drive for desktop.
+- **Knows your calls.** Add them by hand, paste an invitation, import an `.ics` file, or connect a Google or Outlook calendar. Calls can repeat.
+- **Joins and records by itself.** It opens each call a few minutes early and records on time, with the window hidden if you like. Calls that open inside BuildrCalls are recorded one window at a time, so two can overlap and nothing else on your screen is captured.
+- **Handles things going wrong.** It keeps the computer awake for a call that is due, carries on if a call runs over, stops when the call goes quiet, and rescues the recording if the app or computer is cut off.
+- **Writes the transcript on your computer.** Nothing is uploaded, and there is nothing else to install. You download one speech model from Settings.
+- **Writes it up with Claude, if you want.** Summary, main points, to-do list and chapters, each linked to the moment in the video. Ask questions about one call or all of them.
+- **Keeps the slides.** Each new slide is saved as a picture you can click to jump to that moment.
+- **Finds anything.** Search every word said in every call, turn on captions, bookmark moments, keep notes, and save copies as Markdown, text or subtitles.
+- **Tidies up.** If you ask it to, it moves old videos to the bin and keeps their transcripts, write-ups and slides.
 
-## Download the desktop app
+## Install
 
-Visit [BuildrCalls downloads](https://github.com/buildrlab/buildrcalls/releases/latest) and choose the file for your computer:
+Get the file for your computer from [the latest release](https://github.com/buildrlab/buildrcalls/releases/latest).
 
-- **Mac:** open the `.dmg` for Apple Silicon (M1 or newer) or Intel, then drag BuildrCalls to Applications.
-- **Windows:** download the Windows `.zip`, extract it, then open `BuildrCalls.exe` inside the extracted folder. Keep the other files alongside it.
+| Computer | File |
+| --- | --- |
+| Mac with Apple silicon (M1 or newer) | the `.dmg` with `arm64` in its name |
+| Mac with an Intel processor | the `.dmg` without `arm64` |
+| Windows 10 or newer | the `.zip` |
 
-BuildrCalls needs macOS 13 (Ventura) or newer, or Windows 10 or newer.
+It needs macOS 13 or newer. The downloads are not signed with a paid Apple or Microsoft certificate, so the first launch takes one extra step:
 
-The early builds are unsigned and have no automatic updater. macOS or Windows may warn that the developer cannot be verified. Only install a release you trust from the official BuildrLab repository. Offline transcription requires a one-time setup below; the installer does not include whisper.cpp, FFmpeg or the model.
+- **Mac:** drag BuildrCalls to Applications and open it. When macOS says it cannot check the app, open System Settings, Privacy & Security, scroll down and choose **Open Anyway**.
+- **Windows:** unzip the whole folder and open `BuildrCalls.exe`. If Windows shows a blue warning, choose **More info**, then **Run anyway**.
 
-## Run from source
+### Or run it from the code
 
-Install [Node.js 22 LTS](https://nodejs.org/), Git, and Google Drive for desktop if you want Drive sync. Clone this repository, then from its folder:
+You need [Node.js 22](https://nodejs.org/) and Git.
 
 ```sh
 git clone https://github.com/buildrlab/buildrcalls.git
 cd buildrcalls
-npm ci
+npm install
 npm start
 ```
 
-Leave the app open and the computer awake and unlocked. Grant screen and system audio permissions when prompted. In **Settings**, choose a recording folder. A Drive-synced folder is required for Google Drive storage; Drive for desktop handles uploads, and the app cannot verify sync completion. Previously recorded files remain in their original location.
+## Set it up
 
-### macOS: set up offline transcription
+The app shows these steps when they apply, with instructions beside each box.
 
-Install [Homebrew](https://brew.sh/) if needed, then:
+1. **Press Test a call** in Settings, under Recording. It records a pretend call for four seconds and tells you whether the picture and sound work. Then add your first call.
+2. **Turn on transcripts** in Settings by downloading the speech model once (672 MB). It understands English and 24 other European languages.
+3. **Add a Claude API key** in Settings if you want write-ups and answers. It is paid for by use. An hour's call usually costs 5 to 20 cents.
+4. **Connect a calendar** in Settings, using the private address your calendar gives you.
+5. **On a Mac,** allow Screen & System Audio Recording only if you record calls in the Zoom, Meet or Teams apps.
+
+To keep recordings in Google Drive, choose a folder inside Google Drive for desktop in Settings.
+
+## Two ways to record
+
+| | Open it in BuildrCalls | Record my main screen |
+| --- | --- | --- |
+| Suggested for | WebinarJam, YouTube, StreamYard and most web pages | Zoom, Google Meet, Teams, Webex and GoTo |
+| What is recorded | That call's window and sound only | Everything on the main screen, and the computer's sound |
+| While you work | Runs hidden behind other apps | You need to leave the call on screen |
+| More than one at once | Yes | No |
+
+## What to know first
+
+- The computer must be on, awake and signed in, with BuildrCalls running. A closed laptop lid usually puts it to sleep.
+- A host may have to let you in, and a page may need you to sign in, tick a box or prove you are a person. BuildrCalls does not get around any of that. Open the call early if it might.
+- Call services change their pages. Try a new one before you depend on it.
+- Get permission from the host, and from the people on the call where the law asks for it, before you record.
+- Transcripts and write-ups contain mistakes. Check anything important against the video.
+
+## Privacy
+
+Recordings, transcripts, write-ups and your calendar stay on your computer, in the folder you choose. There is no account and no tracking. The app connects only to:
+
+- the calls you add, and the calendars you connect
+- Hugging Face, once, to download the speech model
+- Anthropic, if you add a Claude API key. It receives the transcript, your notes, and the call's name and date, never the video or sound
+- GitHub, to see if there is a newer version. You can turn this off
+
+The Claude key is encrypted with the computer's own secure storage. Join links and private calendar addresses are kept in the app's data folder without encryption, like your browser's bookmarks, so don't share that folder.
+
+## Working on the code
 
 ```sh
-brew install ffmpeg whisper.cpp
-mkdir -p .models
-curl -L --fail -o .models/ggml-tiny.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
+npm test          # quick checks
+npm run test:e2e  # drives the real app: overlapping calls, playback, write-ups, crash recovery
+npm run dist:mac  # or dist:win, on that kind of computer
 ```
 
-Restart the app. It detects Homebrew's usual Apple Silicon and Intel executable paths. When running from source it also detects the model in the project’s `.models` folder. In the downloaded app, choose your model manually under **Settings → Offline transcription**; the model is in `.models` under the directory where you ran the commands. Choose the other files there too if they are not detected. The tiny English model is a fast starting point; a larger compatible GGML model may improve accuracy at the cost of speed and disk space. In Finder's file picker, press **Command–Shift–G** to enter a path such as `/opt/homebrew/bin/whisper-cli`.
+| Folder | What is in it |
+| --- | --- |
+| `src/main` | Schedule, call windows, recording files, transcripts, Claude, calendars |
+| `src/recorder` | The hidden page that captures one call |
+| `src/renderer` | What you see. Plain JavaScript with no build step |
+| `test` | Quick checks in `unit`, the running app in `e2e` |
 
-### Windows: set up offline transcription
+Pull requests go into `dev`. GitHub builds and starts the real Mac and Windows apps on each one. To release, set the version in `package.json`, merge to `main` and push a matching tag such as `v1.0.0`.
 
-Install FFmpeg, CMake, and Visual Studio Build Tools with the **Desktop development with C++** workload. Ensure `ffmpeg` and `cmake` are available in a new PowerShell window. The [FFmpeg download page](https://ffmpeg.org/download.html) and [whisper.cpp build guide](https://github.com/ggml-org/whisper.cpp#quick-start) provide current installation options. Then build whisper.cpp and download a model (PowerShell):
+## Credits
 
-```powershell
-git clone https://github.com/ggml-org/whisper.cpp.git
-cd whisper.cpp
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-Invoke-WebRequest -Uri https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin -OutFile models/ggml-tiny.en.bin
-```
-
-In BuildrCalls **Settings → Offline transcription**, choose `whisper.cpp\build\bin\Release\whisper-cli.exe`, `whisper.cpp\models\ggml-tiny.en.bin`, and `ffmpeg.exe` (find the latter with `Get-Command ffmpeg`). Keep the whisper.cpp build folder and its accompanying DLLs together. Paths may differ with your build configuration.
-
-### Transcribe and review
-
-Open a saved recording from the calendar or library, then select **Transcribe offline**. FFmpeg extracts temporary audio locally; whisper.cpp writes timestamped segments. The temporary audio is removed afterward and a `.transcript.json` file is saved next to the recording, so a Drive-synced folder can sync it too. Select a timestamp to seek in the video. Accuracy and processing time depend on the model, hardware and captured audio. If there is no audible audio, there is nothing useful to transcribe.
-
-## Recording and privacy boundaries
-
-Any HTTPS call or webinar link can be saved using **Other / custom** and a platform name. The app opens the link, but does not automatically navigate an unfamiliar service.
-
-At the scheduled time the prototype attempts to capture the first display and an available system-audio track. A recording can include anything visible on that display, including private notifications and chat. Only visible chat appears in the video; the app does not export the full chat history. A detected audio track does not guarantee audible sound. Use the recording test and listen back. There is no meeting-entry verification, automatic CAPTCHA solving, or bypass for login and waiting-room approval. Only one recording can run at a time. Closed app, sleep, permissions, meeting prompts and platform changes may prevent capture. Secure permission from the organizer and participants as appropriate.
-
-Calendar information, including personal meeting links, remains in the local Electron app data directory. Recordings and transcripts follow the configured folder's sync and sharing settings. Transcription itself does not send audio to an online service.
-
-## Development
-
-Run `npm test` for the local checks. A weekly grouped Dependabot version-update pull request targets `dev`; GitHub may create separate security updates for the default branch. External installations of whisper.cpp, FFmpeg and model files are not managed by Dependabot.
-
-### Overlapping calls
-
-The current capture system records one call at a time. The calendar warns about overlaps; independent simultaneous call capture is under investigation. See [the architecture review](docs/overlapping-calls.md) for the technical plan and current limitations.
+Speech recognition uses [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0), converted for and run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0).
