@@ -28,17 +28,14 @@ test('two overlapping calls open and record by themselves, each with only its ow
   await until(() => service(s => s.call('one').bookmarks?.length === 1), 5000, 'the bookmark');
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
-  const health = await service(async s => {
-    const skipped = c => `(p => p && +p.underrunDuration.toFixed(2))(${c}.playbackStats)`, found = {};
-    for (const [id, live] of s.recorder.live) found[id] = { call: await s.windows.get(id).webContents.executeJavaScript(skipped('a')), ...await live.window.webContents.executeJavaScript(`({ transcript: ${skipped('listening')}, video: ${skipped('playing')}, dropped: (t => t && +((t.totalFramesDuration - t.deliveredFramesDuration) / 1000).toFixed(2))(stream.getAudioTracks()[0].stats) })`) };
-    return found;
-  });
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
   const one = path.join(user, 'in-progress/one.wav'), two = path.join(user, 'in-progress/two.wav');
-  for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440]]) {
-    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}, sound skipped (seconds) ${JSON.stringify(health[name])}`; t.diagnostic(found);
+  // The transcript's sound and the video's are recorded separately, so both are checked.
+  const decoded = async id => { await service((s, id) => s.recorder.decode(`video-${id}`, `buildrcalls://app/media/${id}`), id); return path.join(user, `in-progress/video-${id}.wav`); };
+  for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440], ['video one', await decoded('one'), 440, 1000], ['video two', await decoded('two'), 1000, 440]]) {
+    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`; t.diagnostic(found);
     assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found); assert.ok(mine.present > 0.9, found);
   }
 });

@@ -1,11 +1,11 @@
 'use strict';
 // Runs in a hidden window, one per recording. It captures what the main process allows it to (a call window, or the
 // screen) and sends the video and sound back in small pieces, so little is lost if anything goes wrong.
-let recorder = null, stream = null, voice = null, playing = null, listening = null, paused = false, ending = false, queue = Promise.resolve(), looking = null;
+let recorder = null, stream = null, voice = null, playing = null, listening = null, reading = null, paused = false, ending = false, queue = Promise.resolve(), looking = null;
 const send = task => { queue = queue.then(task).catch(error => { fail(error); }); return queue; };
 function fail(error) { if (!ending) { ending = true; bridge.failed(error.message || String(error)); } }
 
-async function start({ videoBits, frameRate, maxHeight, microphone, slides }) {
+async function start({ videoBits, frameRate, maxHeight, microphone, slides, oneCall }) {
   // Speech clean-up is for microphones. Applied to a call it makes voices thin and quiet.
   const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate, height: { max: maxHeight }, width: { max: Math.round(maxHeight * 16 / 9) } }, audio: { ...raw, channelCount: 2 } });
@@ -14,27 +14,35 @@ async function start({ videoBits, frameRate, maxHeight, microphone, slides }) {
   let voiceError = '';
   if (microphone) { try { voice = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (error) { voiceError = error.message; } }
 
-  // Nobody hears these, so they can work in larger steps, which keeps the sound whole when the computer is busy.
-  playing = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' }); listening = new AudioContext({ sampleRate: 16000, latencyHint: 'playback' });
-  const mixed = playing.createMediaStreamDestination(), mono = new GainNode(listening, { channelCount: 1, channelCountMode: 'explicit' });
-  for (const source of [hasSound && new MediaStream([sound]), voice].filter(Boolean)) {
-    playing.createMediaStreamSource(source).connect(mixed);
-    listening.createMediaStreamSource(source).connect(mono);
-  }
-  await listening.audioWorklet.addModule('pcm-worklet.js');
-  const meter = new AudioWorkletNode(listening, 'pcm', { numberOfOutputs: 1 });
-  mono.connect(meter);
-  meter.connect(new GainNode(listening, { gain: 0 })).connect(listening.destination);
+  const heard = (pcm, level) => { if (!paused && !ending) send(() => bridge.sound(pcm, level)); };
+  // One call's sound on its own needs no mixing, so it is recorded as it comes. The screen's sound, or a call with a
+  // microphone, is mixed first, which also keeps time while the computer is silent.
+  const direct = oneCall && hasSound && !voice, audio = direct ? sound : mix([hasSound && new MediaStream([sound]), voice].filter(Boolean));
+  if (direct) { reading = readSound(sound.clone(), heard); reading.done.catch(fail); }
+  else await listen(heard);
 
   const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
-  recorder = new MediaRecorder(new MediaStream([video, mixed.stream.getAudioTracks()[0]]), { mimeType: type, videoBitsPerSecond: videoBits, audioBitsPerSecond: 96000, videoKeyFrameIntervalDuration: 5000 });
+  recorder = new MediaRecorder(new MediaStream([video, audio]), { mimeType: type, videoBitsPerSecond: videoBits, audioBitsPerSecond: 96000, videoKeyFrameIntervalDuration: 5000 });
   recorder.ondataavailable = ({ data }) => { if (data.size) send(async () => bridge.video(await data.arrayBuffer())); };
   recorder.onerror = ({ error }) => fail(error || Error('The recorder stopped unexpectedly.'));
-  meter.port.onmessage = ({ data }) => { if (!paused && !ending) send(() => bridge.sound(data.pcm, data.level)); };
   video.addEventListener('ended', () => { if (!ending) bridge.ended(); });
   recorder.start(1000);
   if (slides) lookForSlides(video).catch(() => {});
   return { hasSound, voiceError };
+}
+let mono = null;
+function mix(sources) {
+  playing = new AudioContext({ sampleRate: 48000 }); listening = new AudioContext({ sampleRate: SPEECH_RATE });
+  const mixed = playing.createMediaStreamDestination(); mono = new GainNode(listening, { channelCount: 1, channelCountMode: 'explicit' });
+  for (const source of sources) { playing.createMediaStreamSource(source).connect(mixed); listening.createMediaStreamSource(source).connect(mono); }
+  return mixed.stream.getAudioTracks()[0];
+}
+async function listen(heard) {
+  await listening.audioWorklet.addModule('pcm-worklet.js');
+  const meter = new AudioWorkletNode(listening, 'pcm', { numberOfOutputs: 1 });
+  meter.port.onmessage = ({ data }) => heard(data.pcm, data.level);
+  mono.connect(meter);
+  meter.connect(new GainNode(listening, { gain: 0 })).connect(listening.destination);
 }
 // Slides are a bonus: if this fails, the recording carries on without them.
 async function lookForSlides(track) {
@@ -57,7 +65,7 @@ function setPaused(value) {
   if (value) recorder.pause(); else recorder.resume();
 }
 async function stop() {
-  ending = true; clearInterval(looking);
+  ending = true; clearInterval(looking); reading?.stop();
   if (recorder && recorder.state !== 'inactive') await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
   await queue;
   for (const s of [stream, voice]) s?.getTracks().forEach(t => t.stop());

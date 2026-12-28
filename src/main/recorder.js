@@ -78,7 +78,7 @@ class Recorder extends EventEmitter {
       contents.on('render-process-gone', () => this.stop(call.id, { error: 'The recorder stopped unexpectedly.' }));
       await live.window.loadURL(RECORDER_PAGE);
       if (microphone && process.platform === 'darwin') await systemPreferences.askForMediaAccess('microphone');
-      const options = { ...(QUALITY[quality] || QUALITY.standard), microphone: Boolean(microphone), slides: Boolean(slides) };
+      const options = { ...(QUALITY[quality] || QUALITY.standard), microphone: Boolean(microphone), slides: Boolean(slides), oneCall: Boolean(source) };
       const started = await contents.executeJavaScript(`start(${JSON.stringify(options)})`, true).catch(error => { throw Error(source ? `The call window could not be recorded: ${error.message}` : 'Your screen could not be recorded. Check the screen recording permission.'); });
       live.hasSound = started.hasSound; live.startedAt = Date.now();
       live.timer = setInterval(() => this.tick(live), 5000);
