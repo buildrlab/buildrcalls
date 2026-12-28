@@ -23,6 +23,10 @@ function shouldStop({ now, plannedEnd, lastSoundAt, overrunMinutes = 30, quietSe
   if (now >= plannedEnd + overrunMinutes * MINUTE) return true;
   return !lastSoundAt || now - lastSoundAt >= quietSeconds * 1000;
 }
+// A call that was heard and then went silent for this long has ended, even if it was planned to last longer. Until
+// something has been heard, the host may just be late.
+const ENDED_QUIET = 20 * MINUTE;
+const hasEnded = ({ now, lastSoundAt }) => Boolean(lastSoundAt) && now - lastSoundAt >= ENDED_QUIET;
 function overlaps(a, b) {
   const sa = Date.parse(a.start), sb = Date.parse(b.start);
   if (![sa, sb, a.duration, b.duration].every(Number.isFinite) || a.duration <= 0 || b.duration <= 0) return false;
@@ -33,4 +37,4 @@ function conflict(call, calls) {
   if (call.capture !== 'screen' || call.record === false) return null;
   return calls.find(c => c.id !== call.id && c.capture === 'screen' && c.record !== false && [...WAITING, 'recording'].includes(c.status) && overlaps(c, call)) || null;
 }
-module.exports = { nextAction, shouldStop, overlaps, conflict, endOf, MAX_ATTEMPTS };
+module.exports = { nextAction, shouldStop, hasEnded, overlaps, conflict, endOf, MAX_ATTEMPTS };

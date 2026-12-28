@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { nextAction, shouldStop, conflict, MAX_ATTEMPTS } = require('../../src/main/schedule');
+const { nextAction, shouldStop, hasEnded, conflict, MAX_ATTEMPTS } = require('../../src/main/schedule');
 const START = Date.parse('2027-01-05T19:00:00Z'), MIN = 60000;
 const call = extra => ({ id: 'a', start: new Date(START).toISOString(), duration: 60, status: 'scheduled', capture: 'window', ...extra });
 
@@ -28,6 +28,10 @@ test('recording runs over only while someone is talking', () => {
   const at = (minutes, quiet, overrunMinutes = 30) => shouldStop({ now: START + minutes * MIN, plannedEnd: START + 60 * MIN, lastSoundAt: START + minutes * MIN - quiet * 1000, overrunMinutes });
   assert.equal(at(59, 600), false); assert.equal(at(61, 5), false); assert.equal(at(61, 95), true); assert.equal(at(90, 1), true); assert.equal(at(60, 1, 0), true);
   assert.equal(shouldStop({ now: START, plannedEnd: START, lastSoundAt: 0 }), true);
+});
+test('a call that fell silent long ago has ended, but one not heard yet is waited for', () => {
+  const quiet = minutes => hasEnded({ now: START + 60 * MIN, lastSoundAt: START + (60 - minutes) * MIN });
+  assert.equal(quiet(19), false); assert.equal(quiet(20), true); assert.equal(hasEnded({ now: START, lastSoundAt: 0 }), false);
 });
 test('only calls that both record the screen clash', () => {
   const other = call({ id: 'b', capture: 'screen', start: new Date(START + 30 * MIN).toISOString() });

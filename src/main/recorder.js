@@ -6,7 +6,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { RATE, HEADER, header, finishWav } = require('./wav');
 const { finishWebm } = require('./webm');
-const { shouldStop } = require('./schedule');
+const { shouldStop, hasEnded } = require('./schedule');
 const QUALITY = { small: { videoBits: 500000, frameRate: 10, maxHeight: 720 }, standard: { videoBits: 1200000, frameRate: 15, maxHeight: 1080 }, high: { videoBits: 3500000, frameRate: 30, maxHeight: 1080 } };
 const LOUD = 0.004, LOW_DISK = 500 << 20;
 const RECORDER_PAGE = 'buildrcalls://app/recorder/recorder.html', RECORDER_PRELOAD = path.join(__dirname, '../preload/recorder.js');
@@ -113,6 +113,7 @@ class Recorder extends EventEmitter {
     if (live.finishing) return;
     const now = Date.now();
     if (!live.paused && shouldStop({ now, plannedEnd: live.plannedEnd, lastSoundAt: live.lastSoundAt, overrunMinutes: live.overrunMinutes })) return this.stop(live.id);
+    if (!live.paused && hasEnded({ now, lastSoundAt: live.lastSoundAt })) return this.stop(live.id, { reason: 'quiet' });
     if (await this.diskSpace().catch(() => Infinity) < LOW_DISK) return this.stop(live.id, { reason: 'disk' });
     if (!live.warned && !live.paused && !live.lastSoundAt && now - live.startedAt > 120000) { live.warned = true; this.emit('silent', live.id); }
   }
