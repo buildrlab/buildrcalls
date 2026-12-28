@@ -16,7 +16,7 @@ before(async () => {
 });
 after(async () => { await run?.app.close().catch(() => {}); web?.server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
-test('two overlapping calls open and record by themselves, each with only its own sound', async () => {
+test('two overlapping calls open and record by themselves, each with only its own sound', async t => {
   const { page, service, user, videos } = run;
   await until(() => service(s => Object.keys(s.recorder.status()).length === 2), 40000, 'both recordings');
   await page.waitForSelector('.live >> nth=1');
@@ -28,12 +28,17 @@ test('two overlapping calls open and record by themselves, each with only its ow
   await until(() => service(s => s.call('one').bookmarks?.length === 1), 5000, 'the bookmark');
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Keep recording' }).click(); assert.ok(await service(s => Boolean(s.recorder.status().one)), 'a slip does not end the recording');
+  const health = await service(async s => {
+    const skipped = c => `(p => p && +p.underrunDuration.toFixed(2))(${c}.playbackStats)`, found = {};
+    for (const [id, live] of s.recorder.live) found[id] = { call: await s.windows.get(id).webContents.executeJavaScript(skipped('a')), ...await live.window.webContents.executeJavaScript(`({ transcript: ${skipped('listening')}, video: ${skipped('playing')}, dropped: (t => t && +((t.totalFramesDuration - t.deliveredFramesDuration) / 1000).toFixed(2))(stream.getAudioTracks()[0].stats) })`) };
+    return found;
+  });
   await page.locator('.live').first().getByRole('button', { name: 'Stop' }).click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await service(s => s.recorder.stop('two'));
   const calls = await until(() => service(s => s.data.calls.every(c => c.status === 'complete') && s.data.calls), 30000, 'both to be saved');
   for (const c of calls) { assert.ok(c.seconds > 3 && c.seconds < 60, `length ${c.seconds}`); assert.ok(c.file.startsWith(videos)); assert.ok(fs.statSync(c.file).size > 20000); assert.equal(c.error, ''); }
   const one = path.join(user, 'in-progress/one.wav'), two = path.join(user, 'in-progress/two.wav');
   for (const [name, file, own, other] of [['one', one, 440, 1000], ['two', two, 1000, 440]]) {
-    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}`;
+    const mine = note(file, own), theirs = note(file, other), found = `${name}: own ${JSON.stringify(mine)}, other ${JSON.stringify(theirs)}, sound skipped (seconds) ${JSON.stringify(health[name])}`; t.diagnostic(found);
     assert.ok(mine.strength > 0.1, found); assert.ok(theirs.strength < 0.005, found); assert.ok(mine.present > 0.9, found);
   }
 });
