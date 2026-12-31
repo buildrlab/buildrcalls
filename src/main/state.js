@@ -4,7 +4,7 @@ const { identify, httpsLink } = require('./links');
 const { isTimeZone } = require('./time');
 const PREFS = {
   leadMinutes: 5, quality: 'standard', playAloud: true, microphone: false, overrunMinutes: 30, recordingFolder: '',
-  autoTranscribe: true, slides: true, keepVideoDays: 0, autoSummarise: true, aiModel: 'claude-opus-5-6',
+  autoTranscribe: true, slides: true, skipQuiet: false, bookmarkKey: true, keepVideoDays: 0, autoSummarise: true, aiModel: 'claude-opus-5-6',
   keepAwake: true, runInBackground: true, openAtLogin: false, notifications: true, checkUpdates: true
 };
 const CHOICES = { keepVideoDays: [0, 30, 90, 180, 365], quality: ['small', 'standard', 'high'], leadMinutes: [1, 2, 5, 10, 15], overrunMinutes: [0, 15, 30, 60, 120], aiModel: ['claude-opus-5-6', 'claude-sonnet-5-6'] };
@@ -37,6 +37,6 @@ function callFields(form) {
   if (!title) throw Error('Please give the call a name.');
   const url = httpsLink(form.url);
   if (!Number.isFinite(duration) || duration < 5 || duration > 720) throw Error('Please choose a length between 5 minutes and 12 hours.');
-  return { title, url, platform: String(form.platform || '').trim().slice(0, 60) || identify(url).platform, duration, capture: form.capture === 'screen' ? 'screen' : 'window', record: form.record !== false };
+  return { title, url, platform: String(form.platform || '').trim().slice(0, 60) || identify(url).platform, duration, capture: form.capture === 'screen' ? 'screen' : 'window', windowOnly: form.capture === 'screen' && Boolean(form.windowOnly), record: form.record !== false };
 }
 module.exports = { PREFS, CHOICES, fresh, setPref, upgrade, callFields };

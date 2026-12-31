@@ -38,6 +38,12 @@ function buildTray() {
   tray.setToolTip('BuildrCalls'); tray.on('click', () => { if (process.platform !== 'darwin') openWindow(); });
   refreshTray();
 }
+// The same question the app's own Stop button asks: stopping a call that has time left cannot be undone.
+function stopFromTray(call) {
+  const left = (service.recorder.live.get(call.id)?.plannedEnd || 0) - Date.now();
+  if (left > 120000 && dialog.showMessageBoxSync({ type: 'question', message: `Stop recording “${call.title}”?`, detail: `It has ${Math.round(left / 60000)} minutes left. What is recorded so far is kept.`, buttons: ['Keep recording', 'Stop recording'], defaultId: 0, cancelId: 0 }) === 0) return;
+  service.recorder.stop(call.id, { reason: 'user' });
+}
 let trayText = '';
 function refreshTray() {
   if (!tray) return;
@@ -48,7 +54,8 @@ function refreshTray() {
   trayText = text;
   if (process.platform === 'darwin') tray.setTitle(live.length ? ' REC' : '');
   tray.setContextMenu(Menu.buildFromTemplate([
-    ...live.map(c => ({ label: `Stop recording “${c.title}”`, click: () => service.recorder.stop(c.id, { reason: 'user' }) })),
+    ...(live.length ? [{ label: 'Bookmark this moment', click: () => service.bookmarkAll() }] : []),
+    ...live.map(c => ({ label: `Stop recording “${c.title}”`, click: () => stopFromTray(c) })),
     { label: next ? `Next: ${next.title}, ${when}` : 'No calls coming up', enabled: Boolean(next), click: () => { openWindow(); service.show(next.id); } },
     { type: 'separator' }, { label: 'Open BuildrCalls', click: openWindow }, { label: 'Quit BuildrCalls', click: () => app.quit() }
   ]));

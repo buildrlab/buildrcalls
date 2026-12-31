@@ -5,26 +5,57 @@ let tab = 'summary', speed = 1;
 
 export function recording(root, id, startAt) {
   const get = () => app.state.calls.find(c => c.id === id);
-  let call = get(), data = { transcript: null, summary: null }, segments = [], rows = [], current = -1, notesTimer = null, loaded = false;
+  let call = get(), data = { transcript: null, summary: null, quiet: [], cut: null }, segments = [], rows = [], current = -1, notesTimer = null, loaded = false;
   if (!call?.file) { app.go('library'); return {}; }
   const player = h('video', { controls: true, preload: 'metadata', src: call.videoRemoved ? null : `buildrcalls://app/media/${id}` }), marks = h('div', { class: 'marks' }), top = h('div', {}), panel = h('div', { class: 'panel', role: 'tabpanel' });
   player.playbackRate = speed;
   const jump = (at, play = true) => { player.currentTime = Math.max(0, at); if (play) player.play().catch(() => {}); };
   const seek = (_id, at) => jump(at);
   const at = (seconds, label = clock(seconds)) => h('button', { class: 'cite', onclick: () => jump(seconds) }, label);
-  player.addEventListener('error', () => request('checkFile', id).then(() => toast('This file could not be played here. Use “Show file” to open it in another player.', 'error'), e => toast(e.message, 'error')), { once: true });
+  player.addEventListener('error', () => player.getAttribute('src') && request('checkFile', id).then(() => toast('This file could not be played here. Use “Show file” to open it in another player.', 'error'), e => toast(e.message, 'error')), { once: true });
   player.addEventListener('loadedmetadata', () => { if (startAt) jump(startAt, false); if (Number.isFinite(player.duration)) { if (!get()?.seconds) request('updateCall', id, { seconds: player.duration }).catch(() => {}); drawMarks(); } });
-  player.addEventListener('timeupdate', () => follow());
+  player.addEventListener('timeupdate', () => { skipQuiet(); follow(); });
+  // Jumps over silence, leaving a moment at each side so that it does not sound cut.
+  const skip = h('input', { type: 'checkbox', checked: app.state.prefs.skipQuiet, onchange: () => request('setPref', 'skipQuiet', skip.checked).catch(e => toast(e.message, 'error')) }), skipped = h('span', {}, 'Skip silences');
+  function skipQuiet() {
+    if (!skip.checked || player.paused || player.seeking) return;
+    const now = player.currentTime, gap = data.quiet?.find(([a, b]) => now >= a + 0.7 && now < b - 1);
+    if (gap) player.currentTime = Math.min(gap[1] - 0.4, player.duration || Infinity);
+  }
 
   const pickSpeed = h('select', { 'aria-label': 'Speed', value: String(speed), onchange: e => { speed = Number(e.target.value); player.playbackRate = speed; } }, SPEEDS.map(s => h('option', { value: s }, `${s}×`)));
   const addMark = act(async () => { const label = prompted.value.trim(); await request('updateCall', id, { addBookmark: { at: player.currentTime, label } }); prompted.value = ''; }, 'Bookmarked.');
   const prompted = h('input', { placeholder: 'Bookmark this moment', 'aria-label': 'Bookmark label', maxlength: 200, onkeydown: e => { if (e.key === 'Enter') addMark(); } });
 
+  // Cuts the start and end off. The box fills itself in with where the call seems to begin and end.
+  const trimmer = h('div', {});
+  const secondsOf = text => { const parts = text.trim().split(':').map(Number); return text.trim() && parts.length < 4 && parts.every(n => Number.isFinite(n) && n >= 0) ? parts.reduce((n, p) => n * 60 + p, 0) : null; };
+  function openTrim(range) {
+    const length = call.seconds, box = (label, value) => h('input', { 'aria-label': label, value: clock(value), size: 8, oninput: () => say() }), from = box('Keep from', range?.from || 0), to = box('Keep until', range?.to ?? length), note = h('p', { class: 'muted small' }), go = h('button', { class: 'primary' }, 'Trim');
+    const read = () => { const a = secondsOf(from.value), b = secondsOf(to.value); return a === null || b === null ? null : { from: a, to: b >= Math.floor(length) ? length : b }; };
+    const say = () => { const r = read(), good = r && r.to - r.from >= 5 && r.to <= length && (r.from >= 1 || r.to <= length - 1); go.disabled = !good; note.textContent = good ? `Keeps ${clock(r.to - r.from)} and removes ${clock(length - (r.to - r.from))}. The start can land up to five seconds earlier. The full recording goes to your computer’s bin, so you can get it back from there.` : 'Type times such as 12:40. At least five seconds must be kept.'; };
+    const here = (input, label) => h('button', { type: 'button', onclick: () => { input.value = clock(player.currentTime); say(); } }, label);
+    go.addEventListener('click', act(async () => {
+      const r = read(), src = player.src;
+      // The player has the file open, and Windows will not move an open file.
+      player.pause(); player.removeAttribute('src'); player.load();
+      try { const { seconds } = await request('trim', id, r); trimmer.replaceChildren(); toast(`Trimmed to ${clock(seconds)}.`); } finally { player.src = `${src.split('?')[0]}?${Date.now()}`; player.playbackRate = speed; }
+    }));
+    trimmer.replaceChildren(h('div', { class: 'trim card' }, h('div', { class: 'row' }, h('label', {}, h('span', {}, 'Keep from'), from, here(from, 'Use this moment')), h('label', {}, h('span', {}, 'Keep until'), to, here(to, 'Use this moment'))), note, h('div', { class: 'actions' }, h('button', { onclick: () => trimmer.replaceChildren() }, 'Cancel'), go)));
+    say();
+  }
+  function offerTrim() {
+    if (!data.cut || trimmer.childElementCount) return;
+    const { from, to } = data.cut, ends = call.seconds - to, parts = [from >= 20 && `the first ${from < 90 ? `${Math.round(from)} seconds` : `${Math.round(from / 60)} minutes`}`, ends >= 20 && `the last ${ends < 90 ? `${Math.round(ends)} seconds` : `${Math.round(ends / 60)} minutes`}`].filter(Boolean);
+    trimmer.replaceChildren(h('div', { class: 'note fix' }, h('span', {}, `Nothing is said in ${parts.join(' or ')}.`), h('button', { onclick: () => openTrim(data.cut) }, 'Trim it')));
+  }
+  const canTrim = () => !call.added && !call.videoRemoved && call.seconds && call.file.endsWith('.webm') && !working();
+
   function drawTop() {
     const formats = h('select', { 'aria-label': 'Save a copy as', onchange: async e => { const f = e.target.value; e.target.value = ''; try { if (await request('exportCall', id, f)) toast('Saved.'); } catch (error) { toast(error.message, 'error'); } } }, h('option', { value: '' }, 'Save a copy'), h('option', { value: 'md' }, 'Everything (Markdown)'), h('option', { value: 'txt' }, 'Transcript (text)'), h('option', { value: 'srt' }, 'Subtitles (SRT)'), h('option', { value: 'vtt' }, 'Subtitles (VTT)'));
     const title = h('input', { class: 'title', value: call.title, maxlength: 100, 'aria-label': 'Name', onchange: () => request('updateCall', id, { title: title.value }).catch(e => toast(e.message, 'error')) });
     top.replaceChildren(h('button', { class: 'link', onclick: () => app.go('library') }, 'Library'), h('header', { class: 'split' }, h('div', { class: 'grow' }, h('h1', { class: 'hidden' }, call.title), title, h('p', {}, `${day(call.recordedAt || call.start, true)} at ${time(call.recordedAt || call.start)}, ${[call.platform, call.seconds && clock(call.seconds), size(call.bytes)].filter(Boolean).join(', ')} `, badge(call))),
-      h('div', { class: 'actions' }, call.transcribed && formats, h('button', { onclick: act(() => request('showFile', id)), disabled: Boolean(call.videoRemoved) }, 'Show file'), h('button', { class: 'quiet', onclick: act(async () => { if (await removeCall(call)()) app.go('library'); }) }, 'Remove'))),
+      h('div', { class: 'actions' }, call.headline && h('button', { onclick: act(() => request('copyWriteUp', id), 'Copied. Paste it into an email or message.') }, 'Copy write-up'), call.transcribed && formats, canTrim() && h('button', { onclick: () => openTrim(data.cut) }, 'Trim'), h('button', { onclick: act(() => request('showFile', id)), disabled: Boolean(call.videoRemoved) }, 'Show file'), h('button', { class: 'quiet', onclick: act(async () => { if (await removeCall(call)()) app.go('library'); }) }, 'Remove'))),
     call.videoRemoved ? h('p', { class: 'note' }, `The video went to the bin on ${day(call.videoRemoved, true)}, as you chose in Settings. Everything else is kept.`) : call.error ? h('p', { class: 'note warn' }, call.error) : '');
   }
   function drawMarks() {
@@ -82,7 +113,7 @@ export function recording(root, id, startAt) {
     rows[i].classList.add('now');
     if (!player.paused && Date.now() - handsOff > 5000 && !rows[i].hidden) panel.scrollTo({ top: rows[i].offsetTop - panel.clientHeight / 3, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
-  async function load() { data = await request('details', id).catch(e => { toast(e.message, 'error'); return data; }); segments = data.transcript?.segments || []; loaded = true; draw(); drawMarks(); drawCaptions(); }
+  async function load() { data = await request('details', id).catch(e => { toast(e.message, 'error'); return data; }); segments = data.transcript?.segments || []; loaded = true; const quiet = (data.quiet || []).reduce((n, [a, b]) => n + Math.max(0, b - a - 1.1), 0); skipped.textContent = quiet >= 60 ? `Skip silences (saves ${Math.round(quiet / 60)} min)` : 'Skip silences'; draw(); drawMarks(); drawCaptions(); offerTrim(); }
   // Added once the transcript is there, which may be while this page is open, and again if it is remade.
   function drawCaptions() {
     const showing = player.textTracks[0]?.mode === 'showing';
@@ -97,7 +128,7 @@ export function recording(root, id, startAt) {
   };
   document.addEventListener('keydown', keys);
   drawTop(); draw();
-  root.replaceChildren(top, h('div', { class: 'recording-layout' }, h('div', { class: 'stage', hidden: Boolean(call.videoRemoved) }, player, marks, h('div', { class: 'under' }, prompted, h('button', { onclick: addMark }, 'Bookmark'), h('button', { onclick: () => jump(player.currentTime - 10, !player.paused) }, 'Back 10 s'), h('button', { onclick: () => jump(player.currentTime + 30, !player.paused) }, 'On 30 s'), pickSpeed), app.state.prefs.keepVideoDays > 0 && !call.added && h('label', { class: 'keep' }, h('input', { type: 'checkbox', checked: Boolean(call.keep), onchange: e => request('updateCall', id, { keep: e.target.checked }).catch(x => toast(x.message, 'error')) }), 'Always keep this video')), h('div', { class: 'side card' }, tabs, panel)));
+  root.replaceChildren(top, h('div', { class: 'recording-layout' }, h('div', { class: 'stage', hidden: Boolean(call.videoRemoved) }, player, marks, h('div', { class: 'under' }, prompted, h('button', { onclick: addMark }, 'Bookmark'), h('button', { onclick: () => jump(player.currentTime - 10, !player.paused) }, 'Back 10 s'), h('button', { onclick: () => jump(player.currentTime + 30, !player.paused) }, 'On 30 s'), pickSpeed, h('label', { class: 'keep skip' }, skip, skipped)), trimmer, app.state.prefs.keepVideoDays > 0 && !call.added && h('label', { class: 'keep' }, h('input', { type: 'checkbox', checked: Boolean(call.keep), onchange: e => request('updateCall', id, { keep: e.target.checked }).catch(x => toast(x.message, 'error')) }), 'Always keep this video')), h('div', { class: 'side card' }, tabs, panel)));
   load();
   let before = JSON.stringify([call, working()]);
   return {

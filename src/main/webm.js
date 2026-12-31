@@ -98,42 +98,86 @@ async function readCluster(reader, el, found) {
   if (cluster.end > cluster.data) found.clusters.push(cluster);
   return whole;
 }
-// Writes a complete, seekable copy of `source` to `target` and returns its length in seconds.
-async function finishWebm(source, target) {
+// Drops what is outside `from` to `to` (in the file's own time units) from one cluster, and starts the clock at `from`.
+function cutCluster(body, from, to) {
+  const parts = children(body), time = uint(parts.find(c => c.id === 0xe7)?.data || [0]), start = Math.max(0, time - from), kept = [], keys = [];
+  let size = number(0xe7, start).length, last = 0;
+  for (const block of parts) {
+    if (block.id !== 0xa3) continue;
+    const at = time + block.data.readInt16BE(1);
+    if (at < from || at > to) continue;
+    const raw = Buffer.from(block.raw), head = raw.length - block.data.length;
+    raw.writeInt16BE(at - from - start, head + 1);
+    kept.push(raw); keys.push({ time: at - from, at: size, key: Boolean(raw[head + 3] & 0x80), track: raw[head] & 0x7f });
+    size += raw.length; last = Math.max(last, at - from);
+  }
+  return { data: Buffer.concat([number(0xe7, start), ...kept]), blocks: keys, last };
+}
+// Writes a complete, seekable copy of `source` to `target`. With `from` and `to`, in seconds, it keeps only that part.
+// Nothing is re-encoded, so a cut is quick and loses no quality, but it has to begin at a whole picture. There is one
+// about every five seconds, so the part kept starts at the last one before `from`. Returns { seconds, from }.
+async function copyWebm(source, target, range = null) {
   const input = await fs.promises.open(source, 'r');
   let output;
   try {
     const found = await scan(new Reader(input, (await input.stat()).size));
     if (!found.tracks || !found.clusters.length) throw Error('This recording has no readable video in it.');
-    const old = children(found.info || Buffer.alloc(0)), scale = uint(old.find(c => c.id === 0x2ad7b1)?.data || [0x0f, 0x42, 0x40]);
-    const seconds = found.last * scale / 1e9;
-    const info = box(ID.Info, ...old.filter(c => c.id !== 0x4489).map(c => c.raw), float(0x4489, found.last));
-    const tracks = box(ID.Tracks, found.tracks);
+    const old = children(found.info || Buffer.alloc(0)), scale = uint(old.find(c => c.id === 0x2ad7b1)?.data || [0x0f, 0x42, 0x40]), track = found.video ?? 1;
+    let first = 0, end = found.last, clusters = found.clusters;
+    if (range) {
+      const wanted = range.from * 1e9 / scale;
+      first = clusters.flatMap(c => c.keys).reduce((best, k) => k.time <= wanted && k.time > best ? k.time : best, 0);
+      end = Math.min(found.last, Math.round((range.to ?? Infinity) * 1e9 / scale));
+      // A block can sit up to half a minute from its cluster's own time.
+      clusters = clusters.filter((c, i) => (clusters[i + 1]?.time ?? Infinity) >= first && c.time <= end + 33000);
+    }
+    let length = range ? 0 : found.last, position = 0;
+    const info = () => box(ID.Info, ...old.filter(c => c.id !== 0x4489).map(c => c.raw), float(0x4489, length)), tracks = box(ID.Tracks, found.tracks);
     const seek = (id, at) => box(0x4dbb, box(0x53ab, idBytes(id)), number(0x53ac, at));
     const seekHead = (...at) => box(ID.SeekHead, seek(ID.Info, at[0]), seek(ID.Tracks, at[1]), seek(ID.Cues, at[2]));
-    const seekSize = seekHead(0, 0, 0).length, track = found.video ?? 1;
-    let position = seekSize + info.length + tracks.length;
-    const points = [];
-    for (const c of found.clusters) {
-      for (const key of c.keys) points.push(box(0xbb, number(0xb3, key.time), box(0xb7, number(0xf7, track), number(0xf1, position), number(0xf0, key.at))));
-      position += 12 + (c.end - c.data);
-    }
-    const cues = box(ID.Cues, ...points);
+    const seekSize = seekHead(0, 0, 0).length, infoSize = info().length;
     const ebml = box(ID.EBML, number(0x4286, 1), number(0x42f7, 1), number(0x42f2, 4), number(0x42f3, 8), box(0x4282, Buffer.from('webm')), number(0x4287, 4), number(0x4285, 2));
+    const head = size => Buffer.concat([ebml, sized(ID.Segment, size), seekHead(seekSize, seekSize + infoSize, position), info(), tracks]);
     output = await fs.promises.open(target, 'w');
-    const write = async b => { for (let done = 0; done < b.length;) done += (await output.write(b, done, b.length - done)).bytesWritten; };
-    await write(Buffer.concat([ebml, sized(ID.Segment, position + cues.length), seekHead(seekSize, seekSize + info.length, position), info, tracks]));
-    const buffer = Buffer.alloc(4 << 20);
-    for (const c of found.clusters) {
-      await write(sized(ID.Cluster, c.end - c.data));
-      for (let at = c.data; at < c.end;) {
-        const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, c.end - at), at);
-        if (!bytesRead) throw Error('The recording could not be read to the end.');
-        await write(buffer.subarray(0, bytesRead)); at += bytesRead;
+    let at = 0; const write = async (b, where = null) => { for (let done = 0; done < b.length;) done += (await output.write(b, done, b.length - done, (where ?? at) + done)).bytesWritten; if (where === null) at += b.length; };
+    await write(head(0)); position = seekSize + infoSize + tracks.length;
+    const points = [], buffer = Buffer.alloc(4 << 20);
+    const point = key => points.push(box(0xbb, number(0xb3, key.time), box(0xb7, number(0xf7, track), number(0xf1, position), number(0xf0, key.at))));
+    const copy = async (c, take) => { for (let from = c.data; from < c.end;) { const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, c.end - from), from); if (!bytesRead) throw Error('The recording could not be read to the end.'); await take(buffer.subarray(0, bytesRead)); from += bytesRead; } };
+    for (const c of clusters) {
+      if (range) {
+        const pieces = []; await copy(c, b => { pieces.push(Buffer.from(b)); });
+        const { data, blocks, last } = cutCluster(Buffer.concat(pieces), first, end);
+        if (!blocks.length) continue;
+        length = Math.max(length, last);
+        blocks.filter((b, i) => b.key && (found.video === null ? i === 0 : b.track === found.video)).forEach(point);
+        await write(Buffer.concat([sized(ID.Cluster, data.length), data])); position += 12 + data.length;
+      } else {
+        c.keys.forEach(point);
+        await write(sized(ID.Cluster, c.end - c.data)); await copy(c, b => write(b)); position += 12 + (c.end - c.data);
       }
     }
-    await write(cues); await output.sync();
-    return seconds;
+    if (range && !length) throw Error('There is nothing to keep between those two times.');
+    const cues = box(ID.Cues, ...points);
+    await write(cues); await write(head(position + cues.length), 0); await output.sync();
+    return { seconds: length * scale / 1e9, from: first * scale / 1e9 };
   } finally { await input.close(); await output?.close(); }
 }
-module.exports = { finishWebm };
+const finishWebm = async (source, target) => (await copyWebm(source, target)).seconds;
+// The length a finished recording says it has, read from its first few bytes. 0 if it does not say.
+async function webmLength(file) {
+  const input = await fs.promises.open(file, 'r');
+  try {
+    const reader = new Reader(input, (await input.stat()).size), ebml = await reader.element();
+    if (ebml?.id !== ID.EBML) return 0;
+    reader.at = ebml.data + ebml.size; const segment = await reader.element(); if (segment?.id !== ID.Segment) return 0;
+    reader.at = segment.data;
+    for (let el; (el = await reader.element()) && el.id !== ID.Cluster && el.size !== null; reader.at = el.data + el.size) {
+      if (el.id !== ID.Info) continue;
+      reader.at = el.data; const info = children(await reader.peek(el.size) || Buffer.alloc(0)), length = info.find(c => c.id === 0x4489)?.data, scale = uint(info.find(c => c.id === 0x2ad7b1)?.data || [0x0f, 0x42, 0x40]);
+      return length ? (length.length === 8 ? length.readDoubleBE() : length.readFloatBE()) * scale / 1e9 : 0;
+    }
+    return 0;
+  } finally { await input.close(); }
+}
+module.exports = { finishWebm, copyWebm, webmLength };

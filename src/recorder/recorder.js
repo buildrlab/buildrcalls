@@ -17,6 +17,9 @@ async function start({ videoBits, frameRate, maxHeight, microphone, slides }) {
   // Nobody hears these, so they can work in larger steps, which asks less of a busy computer.
   playing = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' }); listening = new AudioContext({ sampleRate: 16000, latencyHint: 'playback' });
   const mixed = playing.createMediaStreamDestination(), mono = new GainNode(listening, { channelCount: 1, channelCountMode: 'explicit' });
+  // With nothing feeding it, the mix sends nothing at all, and the video recorder waits for ever for its sound. Silence
+  // keeps it going, so a computer that gives no sound still gets its picture recorded.
+  const silence = new ConstantSourceNode(playing, { offset: 0 }); silence.connect(mixed); silence.start();
   for (const source of [hasSound && new MediaStream([sound]), voice].filter(Boolean)) {
     playing.createMediaStreamSource(source).connect(mixed);
     listening.createMediaStreamSource(source).connect(mono);

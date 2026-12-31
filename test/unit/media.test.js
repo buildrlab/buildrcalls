@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { finishWebm } = require('../../src/main/webm');
-const { header, finishWav, pieces, rms, RATE } = require('../../src/main/wav');
+const { finishWebm, copyWebm, webmLength } = require('../../src/main/webm');
+const { header, finishWav, pieces, rms, quietParts, copySoFar, RATE } = require('../../src/main/wav');
 const { byteRange, appFile } = require('../../src/main/protocol');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildrcalls-media-'));
 const at = name => path.join(dir, name);
@@ -37,4 +37,17 @@ test('players can ask for part of a file, and only app files are served', () => 
 test('a new slide is kept once, when it has settled, and faces in a corner are ignored', () => {
   const { SlideFinder } = require('../../src/recorder/slides'), size = 48 * 27, slide = (seed, face = 0) => Uint8Array.from({ length: size }, (_, i) => i > size - 25 ? 100 + face : i % (seed + 4) === 0 ? 40 : 230), finder = new SlideFinder();
   assert.deepEqual([slide(1), slide(1), slide(1, 60), slide(3), slide(3), slide(1), slide(1), new Uint8Array(size), new Uint8Array(size)].map(s => finder.isNew(s)), [false, true, false, false, true, false, false, false, false]);
+});
+test('a recording is cut at a whole picture, without re-encoding, and stays seekable', async () => {
+  const long = Buffer.concat([live(), ...[3, 4, 5, 6].map(s => cluster(s * 1000, block(0, true), block(400), block(900)))]);
+  fs.writeFileSync(at('long.webm'), long); assert.equal(await finishWebm(at('long.webm'), at('whole.webm')), 6.9); assert.equal(await webmLength(at('whole.webm')), 6.9);
+  assert.deepEqual(await copyWebm(at('whole.webm'), at('part.webm'), { from: 3.6, to: 5.5 }), { seconds: 2.4, from: 3 });
+  assert.equal(await webmLength(at('part.webm')), 2.4); assert.equal(await finishWebm(at('part.webm'), at('part-again.webm')), 2.4, 'the cut file reads back whole');
+  assert.deepEqual(fs.readFileSync(at('part.webm')), fs.readFileSync(at('part-again.webm')));
+  assert.equal((await copyWebm(at('whole.webm'), at('same.webm'), { from: 0 })).seconds, 6.9); await assert.rejects(copyWebm(at('whole.webm'), at('none.webm'), { from: 6.95, to: 1 }), /nothing to keep/);
+});
+test('silence is found, and the sound so far can be read while more is written', async () => {
+  const pcm = Buffer.alloc(RATE * 2 * 20); for (let i = 0; i < RATE * 20; i++) { const s = i / RATE; pcm.writeInt16LE(s < 5 || (s >= 8 && s < 9) || s >= 12 ? 0 : (i % 2 ? 5000 : -5000), i * 2); }
+  fs.writeFileSync(at('q.wav'), Buffer.concat([header(0), pcm])); assert.deepEqual(await quietParts(at('q.wav')), [[0, 5], [12, 20]]);
+  assert.equal(await copySoFar(at('q.wav'), at('rest.wav'), 15), 5); const rest = fs.readFileSync(at('rest.wav')); assert.equal(rest.length, 44 + RATE * 10); assert.equal(rest.readUInt32LE(40), RATE * 10);
 });

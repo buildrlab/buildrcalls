@@ -8,11 +8,16 @@ A desktop app from BuildrLab that records the calls you can't sit through, then 
 
 - **Knows your calls.** Add them by hand, paste an invitation, import an `.ics` file, or connect a Google or Outlook calendar. Calls can repeat.
 - **Joins and records by itself.** It opens each call a few minutes early and records on time, with the window hidden if you like. Calls that open inside BuildrCalls are recorded one window at a time, so two can overlap and nothing else on your screen is captured.
+- **Checks before each call.** From 12 hours ahead it looks for anything that would stop the recording, such as a missing permission, a full disk or a folder that is offline, and tells you 15 minutes before if something still needs fixing. If a recording hears nothing, it says so after 2 minutes and keeps saying so.
 - **Handles things going wrong.** It keeps the computer awake for a call that is due, carries on if a call runs over, stops when the call goes quiet, and rescues the recording if the app or computer is cut off.
 - **Writes the transcript on your computer.** Nothing is uploaded, and there is nothing else to install. You download one speech model from Settings.
 - **Writes it up with Claude, if you want.** Summary, main points, to-do list and chapters, each linked to the moment in the video. Ask questions about one call or all of them.
+- **Catches you up.** Press **What did I miss?** while a call is on to read what has been said so far, with a short summary from Claude if you have added a key.
+- **Keeps one to-do list.** Everything your calls asked you to do is on one page, ready to tick off or copy.
+- **Cuts out the waiting.** Trim the silent start and end off a recording without losing quality, and skip silences while you watch.
 - **Keeps the slides.** Each new slide is saved as a picture you can click to jump to that moment.
-- **Finds anything.** Search every word said in every call, turn on captions, bookmark moments, keep notes, and save copies as Markdown, text or subtitles.
+- **Finds anything.** Search every word said in every call, turn on captions, bookmark moments (Control + Option + M on a Mac or Ctrl + Alt + M on Windows works from any app while a call records), keep notes, and save copies as Markdown, text or subtitles.
+- **Keeps backups.** Your calendar and library are copied once a day for two weeks. Settings, Backups can go back to an earlier day, or find recordings that have gone missing from your library.
 - **Tidies up.** If you ask it to, it moves old videos to the bin and keeps their transcripts, write-ups and slides.
 
 ## Install
@@ -53,14 +58,16 @@ The app shows these steps when they apply, with instructions beside each box.
 
 To keep recordings in Google Drive, choose a folder inside Google Drive for desktop in Settings.
 
-## Two ways to record
+## Three ways to record
 
-| | Open it in BuildrCalls | Record my main screen |
-| --- | --- | --- |
-| Suggested for | WebinarJam, YouTube, StreamYard and most web pages | Zoom, Google Meet, Teams, Webex and GoTo |
-| What is recorded | That call's window and sound only | Everything on the main screen, and the computer's sound |
-| While you work | Runs hidden behind other apps | You need to leave the call on screen |
-| More than one at once | Yes | No |
+| | Open it in BuildrCalls | Record my main screen | Record only its window |
+| --- | --- | --- | --- |
+| Suggested for | WebinarJam, YouTube, StreamYard and most web pages | Zoom, Google Meet, Teams, Webex and GoTo | The same apps, when the rest of your screen is private |
+| What is recorded | That call's window and sound only | Everything on the main screen, and the computer's sound | The call's window, and the computer's sound |
+| While you work | Runs hidden behind other apps | You need to leave the call on screen | Leave its window open, not minimised |
+| More than one at once | Yes | No | No |
+
+Recording only the window waits until you have joined, and records nothing before then. If BuildrCalls does not recognise the window, choose it from a list on the Today page. This is new, and has not been tried on real Zoom, Meet or Teams calls yet, so try it on a call that matters less first.
 
 ## What to know first
 

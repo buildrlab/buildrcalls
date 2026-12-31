@@ -17,16 +17,17 @@ export function callForm(call, date) {
   const pick = (value, label, note) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'capture', value }), h('span', {}, h('strong', {}, label), h('small', {}, note)));
   const capture = h('fieldset', {}, h('legend', {}, 'What to do'),
     pick('window', 'Open it in BuildrCalls and record that window', 'Records only the call, even while you use other apps. Several calls can record at once.'),
-    pick('screen', 'Open it in my browser and record my main screen', 'For Zoom, Meet and Teams apps. Everything on that screen is recorded.'),
+    pick('screen', 'Open it in my browser and record my main screen', 'For Zoom, Meet and Teams. Everything on that screen is recorded.'),
+    pick('app', 'Open it in my browser and record only its window', 'For the same apps, but nothing else on your screen is recorded. Waits until you have joined. New, so try it on a call that matters less first.'),
     pick('none', 'Just open it on time', 'Nothing is recorded.'));
   const choose = value => { capture.querySelector(`[value=${value}]`).checked = true; };
-  choose(call ? (call.record === false ? 'none' : call.capture || 'window') : 'window');
+  choose(call ? (call.record === false ? 'none' : call.windowOnly ? 'app' : call.capture || 'window') : 'window');
   let touched = Boolean(call), named = Boolean(call?.platform);
   capture.addEventListener('change', () => { touched = true; warn(); });
   platform.addEventListener('input', () => { named = Boolean(platform.value); });
   const problem = h('p', { class: 'form-error', role: 'alert' }), clash = h('p', { class: 'note warn', hidden: true });
-  const values = () => { const how = capture.querySelector(':checked').value; return { id: call?.id, title: title.value, url: url.value, date: dates.value, time: at.value, duration: Number(duration.value), repeat: repeat.value, platform: platform.value, capture: how === 'screen' ? 'screen' : 'window', record: how !== 'none' }; };
-  const warn = async () => { const other = await request('clash', values()).catch(() => ''); clash.hidden = !other; clash.textContent = other ? `This overlaps with “${other}”. Only one call can record the screen at a time, so set one of them to open in BuildrCalls.` : ''; };
+  const values = () => { const how = capture.querySelector(':checked').value; return { id: call?.id, title: title.value, url: url.value, date: dates.value, time: at.value, duration: Number(duration.value), repeat: repeat.value, platform: platform.value, capture: ['screen', 'app'].includes(how) ? 'screen' : 'window', windowOnly: how === 'app', record: how !== 'none' }; };
+  const warn = async () => { const other = await request('clash', values()).catch(() => ''); clash.hidden = !other; clash.textContent = other ? `This overlaps with “${other}”. Only one call in your browser or another app can record at a time, so set one of them to open in BuildrCalls.` : ''; };
   const suit = async () => { if (!url.value) return; const known = await request('identify', url.value); if (!named) platform.value = known.platform; if (!touched) choose(known.capture); warn(); };
   url.addEventListener('change', suit); for (const el of [dates, at, duration]) el.addEventListener('change', warn);
 
@@ -42,7 +43,7 @@ export function callForm(call, date) {
   });
   const save = scope => async () => {
     problem.textContent = '';
-    try { const { clash: other } = await request('saveCall', { ...values(), scope }); box.close(); toast(other ? `Saved, but it overlaps with “${other}” and only one can record the screen.` : 'Saved to your calendar.', other ? 'error' : ''); }
+    try { const { clash: other } = await request('saveCall', { ...values(), scope }); box.close(); toast(other ? `Saved, but it overlaps with “${other}” and only one of them can record.` : 'Saved to your calendar.', other ? 'error' : ''); }
     catch (error) { problem.textContent = error.message; }
   };
   const form = h('form', { onsubmit: event => { event.preventDefault(); save(series ? 'one' : undefined)(); } },
@@ -61,10 +62,19 @@ export function callForm(call, date) {
 export function recordForm() {
   const url = h('input', { type: 'url', placeholder: 'https:// (leave empty to record your screen)' }), title = h('input', { maxlength: 100, placeholder: 'What is it?' });
   const length = h('select', { value: '60' }, [30, 60, 90, 120, 180, 240].map(n => h('option', { value: n }, n < 60 ? `${n} minutes` : `${n / 60} ${n === 60 ? 'hour' : 'hours'}`))), problem = h('p', { class: 'form-error', role: 'alert' });
+  const what = h('select', {}, h('option', { value: '' }, 'My whole main screen')), area = field('What to record', what, 'One window keeps everything else private. Leave it open, not minimised. The sound is everything this computer plays.');
+  request('windows').then(list => what.append(...list.map(w => h('option', { value: w.id }, w.name.slice(0, 70))))).catch(() => {});
+  url.addEventListener('input', () => { area.hidden = Boolean(url.value.trim()); });
   const go = h('button', { class: 'primary' }, 'Start recording');
-  const form = h('form', { onsubmit: async event => { event.preventDefault(); problem.textContent = ''; go.disabled = true; try { await request('recordNow', { url: url.value.trim(), title: title.value, minutes: Number(length.value) }); box.close(); } catch (error) { problem.textContent = error.message; } go.disabled = false; } },
-    field('Link to the call', url, 'It opens and starts recording straight away.'), field('Name', title), field('Stop after', length, 'It carries on if people are still talking.'), problem,
+  const form = h('form', { onsubmit: async event => { event.preventDefault(); problem.textContent = ''; go.disabled = true; try { await request('recordNow', { url: url.value.trim(), windowId: url.value.trim() ? '' : what.value, title: title.value, minutes: Number(length.value) }); box.close(); } catch (error) { problem.textContent = error.message; } go.disabled = false; } },
+    field('Link to the call', url, 'It opens and starts recording straight away.'), area, field('Name', title), field('Stop after', length, 'It carries on if people are still talking.'), problem,
     h('p', { class: 'note' }, 'Make sure everyone who needs to agree to being recorded has done so.'),
     h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), go));
   const box = dialog('Record now', form); url.focus();
+}
+
+// For a call whose own window was not recognised: the person points at it.
+export function windowPicker(call) {
+  const list = h('div', { class: 'card list' }, h('p', { class: 'muted pad' }, 'Looking…')), box = dialog('Which window is the call in?', h('div', {}, list));
+  request('windows').then(all => list.replaceChildren(...(all.length ? all.map(w => h('button', { class: 'item', onclick: act(async () => { await request('recordNow', { id: call.id, windowId: w.id }); box.close(); }, 'Recording that window.') }, h('strong', {}, w.name))) : [h('p', { class: 'muted pad' }, 'No other windows are open. Join the call first, then try again.')])), e => list.replaceChildren(h('p', { class: 'form-error pad' }, e.message)));
 }

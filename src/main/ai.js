@@ -77,7 +77,15 @@ async function ask(options, { sources, question, history = [], partial }, onText
     messages: [...turns, { role: 'user', content: question }]
   }, onText);
 }
+// For someone who has joined late or looked away. `segments` is everything heard so far.
+async function catchUp(options, { title, segments, notes }, onText) {
+  return send(options, {
+    max_tokens: 4000, output_config: { effort: 'low' },
+    system: `You catch someone up on a call that is still going on. ${RULES} Start with one sentence on what is being discussed right now. Then give at most five short points on what came before, each on its own line starting with "• ", with the numbers, names and advice given. If something was asked of the listeners, such as a link to open or a question to answer, end with it. No headings.`,
+    messages: [{ role: 'user', content: `<call title="${title.replace(/["<>]/g, '')}">\n${timed(segments)}\n</call>\n${notes ? `<my_notes>\n${notes}\n</my_notes>\n` : ''}\nWhat have I missed?` }]
+  }, onText);
+}
 async function check(options) {
   await send(options, { max_tokens: 1024, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Reply with the word ready.' }] });
 }
-module.exports = { MODELS, summarise, ask, check, timed, seconds };
+module.exports = { MODELS, summarise, ask, catchUp, check, timed, seconds };

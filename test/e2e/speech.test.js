@@ -30,6 +30,8 @@ test('the speech model is ready', { skip: !from }, async () => {
 test('a recorded call is transcribed by itself', { skip: !from }, async () => {
   await run.service((s, c) => { s.data.calls.push(c); s.changed(); }, { id: 'talk', title: 'Talk', platform: 'Test', url: `${web.base}/speech`, start: new Date(Date.now() - 1000).toISOString(), duration: 60, capture: 'window', status: 'scheduled' });
   await until(() => run.service(s => s.recorder.status().talk?.seconds > 13), 40000, 'thirteen seconds of sound');
+  // Someone who joins late can read what has been said while the call is still recording.
+  const soFar = await run.service(s => s.catchUp({ id: 'talk', token: '' })); assert.match(soFar.segments.map(s => s.text).join(' '), /country/i); assert.ok(await run.service(s => s.recorder.status().talk), 'still recording');
   await run.service(s => s.recorder.stop('talk'));
   await heard('talk');
 });

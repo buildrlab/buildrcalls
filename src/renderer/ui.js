@@ -86,7 +86,8 @@ export function status(call) {
   const working = app.state.transcribing[call.id];
   if (working) return ['working', working.waiting ? 'Waiting to transcribe' : `Transcribing ${Math.round(working.progress * 100)}%`];
   if (call.job === 'summarise') return ['working', 'Claude is writing this up'];
-  return { scheduled: call.record === false ? ['', 'Reminder only'] : ['ready', 'Will record'], opening: ['ready', 'Open, waiting to start'], recording: ['live', 'Recording'], saving: ['working', 'Saving'], complete: call.transcribed ? ['done', 'Transcribed'] : ['', 'Recorded'], interrupted: ['warn', 'Part recorded'], failed: ['bad', 'Recording failed'], missed: ['bad', 'Missed'], attended: ['', 'Finished'] }[call.status] || ['', ''];
+  if (call.job === 'trim') return ['working', 'Trimming'];
+  return { scheduled: call.record === false ? ['', 'Reminder only'] : ['ready', 'Will record'], opening: call.waiting ? ['warn', 'Waiting for you to join'] : ['ready', 'Open, waiting to start'], recording: ['live', 'Recording'], saving: ['working', 'Saving'], complete: call.transcribed ? ['done', 'Transcribed'] : ['', 'Recorded'], interrupted: ['warn', 'Part recorded'], failed: ['bad', 'Recording failed'], missed: ['bad', 'Missed'], attended: ['', 'Finished'] }[call.status] || ['', ''];
 }
 export function badge(call) { const [kind, text] = status(call); return text && h('span', { class: `badge ${kind}` }, text); }
 // Stopping early cannot be undone, so it is checked. Near the end of the call it stops at once.

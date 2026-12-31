@@ -1,7 +1,7 @@
 {
   "name": "buildrcalls",
   "productName": "BuildrCalls",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "BuildrCalls by BuildrLab: records the calls you can't make, then writes them up",
   "author": "BuildrLab",
   "license": "MIT",

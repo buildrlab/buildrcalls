@@ -1,6 +1,6 @@
 'use strict';
 // Everything BuildrCalls does, apart from drawing it. The interface sends requests here and is sent the new state.
-const { app, dialog, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, shell, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -20,22 +20,28 @@ const { Recorder, slidesPath } = require('./recorder');
 const { CallWindows } = require('./call-window');
 const { Transcriber } = require('./transcriber');
 const { newerRelease } = require('./updates');
+const { problems, findCallWindow } = require('./ready');
+const { quietParts, copySoFar } = require('./wav');
+const { webmLength } = require('./webm');
+const trimming = require('./trim');
+const BOOKMARK_KEY = 'Control+Alt+M', SAVED_NAME = /^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d) (.+?)(?: \(\d+\))?\.webm$/;
 const HOUR = 3600000, WAITING = ['scheduled', 'opening'], MEDIA = ['webm', 'mp4', 'm4v', 'mov', 'mp3', 'm4a', 'wav', 'ogg'];
 
 class Service {
   constructor({ serve, send, window, test }) {
     this.send = send; this.window = window; this.test = test;
     this.dir = app.getPath('userData');
-    const { data, notice } = store.readData(this.file('calls.json'));
+    const { data, notice, lost } = store.readData(this.file('calls.json'));
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.data = fs.existsSync(this.file('calls.json')) || data.calls.length ? upgrade(data, zone) : fresh(zone);
+    this.lost = lost; this.ready = null; this.told = new Map(); this.chosen = new Map(); this.soFar = new Map(); this.shortcut = false;
     this.notice = notice; this.jobs = {}; this.windowStatus = {}; this.transcripts = new Map(); this.starting = new Set(); this.download = null; this.update = null; this.closing = false;
     this.recorder = new Recorder({ workDir: this.file('in-progress'), serve });
     this.windows = new CallWindows({ allowLocal: test, getProfile: () => attendee.readProfile(this.file('attendee-profile.json')), onStatus: (id, text) => { if (text) this.windowStatus[id] = text; else delete this.windowStatus[id]; this.changed(false); } });
     this.transcriber = new Transcriber({ onChange: () => this.changed(false) });
     this.speech = new SpeechModel({ dir: this.file('models'), fetch: (...a) => fetch(...a), onProgress: p => { this.download = p; this.changed(false); } });
     this.recorder.on('stopped', (id, result) => this.stopped(id, result).catch(e => this.toast(e.message)));
-    this.recorder.on('silent', id => this.notify('No sound yet', `“${this.call(id)?.title}” is recording, but nothing has been heard for two minutes. Check that the call has started.`));
+    this.recorder.on('silent', (id, minutes) => { const call = this.call(id); if (call) this.notify(minutes > 2 ? 'Still no sound' : 'No sound yet', `“${call.title}” has been recording for ${minutes} minutes and nothing has been heard. ${call.capture === 'window' ? 'Check that the call has started and does not need you to press play.' : 'Check that you have joined it on this computer and that its sound is on.'}`, id); });
   }
   file(name) { return path.join(this.dir, name); }
   get prefs() { return this.data.prefs; }
@@ -59,11 +65,11 @@ class Service {
     const { calls, series, feeds: list, prefs, timezone, defaults } = this.data;
     return {
       version: app.getVersion(), platform: process.platform, timezone, defaults, prefs, series, now: Date.now(),
-      calls: calls.map(c => ({ ...c, windowOpen: Boolean(this.windows.get(c.id)), windowStatus: this.windowStatus[c.id] || '', job: this.jobs[c.id] || null })),
+      calls: calls.map(({ quiet, ...c }) => ({ ...c, windowOpen: Boolean(this.windows.get(c.id)), windowStatus: this.windowStatus[c.id] || '', job: this.jobs[c.id] || null })),
       feeds: list.map(({ url, skipped, ...f }) => ({ ...f, host: url ? new URL(url).hostname : '' })),
       live: this.recorder.status(), transcribing: this.transcriber.status(), speech: this.speech.status(), download: this.download,
       folder: this.folder(), aiReady: Boolean(this.key()), aiModels: ai.MODELS.map(({ id, name, note }) => ({ id, name, note })), platforms: PLATFORMS.map(p => p.name),
-      screenAccess: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted', update: this.update
+      screenAccess: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted', update: this.update, ready: this.ready, shortcut: this.shortcut
     };
   }
   toast(text) { this.send('toast', text); }
@@ -84,6 +90,7 @@ class Service {
     powerMonitor.on('resume', () => this.tick());
     this.refreshFeeds(); this.lookForUpdate();
     this.hourly = setInterval(() => { this.topUp(); this.refreshFeeds(); this.lookForUpdate(); }, HOUR);
+    if (this.lost) { const found = await this.findRecordings().catch(() => 0); if (found) this.notice += ` ${found} ${found === 1 ? 'recording was' : 'recordings were'} put back in your library.`; }
     if (this.notice) this.toast(this.notice);
   }
   // A recording that was cut off by a crash or a power cut is finished from what reached the disk.
@@ -107,12 +114,33 @@ class Service {
       const now = Date.now();
       for (const call of [...this.data.calls]) {
         const action = nextAction(call, now, this.prefs);
+        if (action === 'missed' && call.rest) { this.data.calls = this.data.calls.filter(c => c !== call); this.changed(); continue; }
+        if (action === 'missed' && call.waiting) { call.error = 'The call window never opened on this computer, so there was nothing to record.'; delete call.waiting; }
         if (action === 'missed') { call.status = call.record === false ? 'attended' : 'missed'; call.error ||= call.record === false ? '' : 'BuildrCalls was closed, or this computer was asleep, while the call was on.'; if (call.status === 'missed') this.notify('Call missed', call.title, call.id); this.changed(); }
         if (action === 'open') { await this.open(call).catch(e => { call.error = e.message; }); call.status = 'opening'; this.changed(); this.notify(`${call.title} starts soon`, call.capture === 'window' ? 'The call is open. Check whether it needs you to sign in or be let in.' : 'The link is open in your browser. Join the call and keep it on your main screen.', call.id); }
         if (action === 'record') await this.record(call);
       }
       this.keepAwake(now);
+      await this.checkReady(now).catch(() => {});
     } finally { this.ticking = false; }
+  }
+  // Looks ahead at the next call, so that there is time to fix whatever would stop it being recorded.
+  async checkReady(now) {
+    if (now - (this.checkedAt || 0) < (this.test ? 0 : 30000)) return;
+    this.checkedAt = now;
+    const call = this.data.calls.filter(c => WAITING.includes(c.status) && c.record !== false && !c.rest && endOf(c) > now && Date.parse(c.start) - now < 12 * HOUR).sort((a, b) => a.start.localeCompare(b.start))[0];
+    const minutes = call && (Date.parse(call.start) - now) / 60000, found = call ? problems(call, this.prefs, await this.facts(minutes)) : [];
+    const ready = call ? { id: call.id, problems: found } : null;
+    if (JSON.stringify(ready) !== JSON.stringify(this.ready)) { this.ready = ready; this.changed(false); }
+    const key = found.map(p => p.text).join(' ');
+    if (key && minutes < 15 && this.told.get(call.id) !== key) { this.told.set(call.id, key); this.notify(`Check before “${call.title}”`, key, call.id); }
+  }
+  async facts(minutes) {
+    const disk = await fs.promises.statfs(this.dir).catch(() => null), folder = this.prefs.recordingFolder;
+    return {
+      screenAccess: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted', freeMb: disk ? disk.bavail * disk.bsize / 1e6 : Infinity,
+      folderOk: !folder || await fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false), online: minutes > 30 || net.isOnline(), onBattery: minutes < 30 && powerMonitor.isOnBatteryPower()
+    };
   }
   // Holds off sleep while recording, and through a day with a call to come if the computer is plugged in.
   keepAwake(now) {
@@ -153,6 +181,11 @@ class Service {
   async open(call, { focus = false } = {}) {
     if (call.capture === 'window') this.windows.open(call, { focus }); else await shell.openExternal(httpsLink(call.url));
   }
+  // Other apps' open windows, for recording just one of them.
+  async listWindows() {
+    const mine = new Set(BrowserWindow.getAllWindows().map(w => w.getMediaSourceId()));
+    return (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })).filter(s => s.name && !mine.has(s.id)).map(({ id, name }) => ({ id, name }));
+  }
   saveCall(form) {
     const now = Date.now(), fields = callFields(form), zone = this.data.timezone, existing = form.id ? this.need(form.id) : null;
     if (existing && !WAITING.includes(existing.status)) throw Error('This call has already started, so it can no longer be changed.');
@@ -163,9 +196,9 @@ class Service {
     this.data.defaults = { time: form.time, duration: fields.duration };
     let call = existing;
     if (existing) {
-      const moved = existing.start !== start || existing.url !== fields.url || existing.capture !== fields.capture;
+      const moved = existing.start !== start || existing.url !== fields.url || existing.capture !== fields.capture || Boolean(existing.windowOnly) !== fields.windowOnly;
       if (moved && existing.status === 'opening') { this.windows.close(existing.id); existing.status = 'scheduled'; }
-      Object.assign(existing, fields, { start, attempts: 0 }); delete existing.error; delete existing.retryAt;
+      Object.assign(existing, fields, { start, attempts: 0 }); delete existing.waiting; delete existing.error; delete existing.retryAt;
       if (existing.feedId) existing.edited = true;
       const series = this.data.series.find(s => s.id === existing.seriesId);
       if (series && form.scope === 'series') this.replaceSeries(series, existing, { ...fields, repeat: repeat || series.repeat, date: form.date, time: form.time });
@@ -220,11 +253,16 @@ class Service {
     if (this.recorder.live.has(call.id) || this.starting.has(call.id)) return;
     this.starting.add(call.id);
     try {
-      let source = null;
+      let source = null, target = null;
       if (call.capture === 'window') source = this.windows.open(call).webContents;
       else if (call.status === 'scheduled') await this.open(call);
-      const { hasSound, voiceError } = await this.recorder.start(call, { source, ...this.prefs });
-      Object.assign(call, { status: 'recording', recordedAt: new Date().toISOString(), bookmarks: [] }); delete call.error; delete call.retryAt;
+      if (call.capture === 'screen' && call.windowOnly) {
+        const windows = await this.listWindows();
+        target = windows.find(w => w.id === this.chosen.get(call.id)) || findCallWindow(call.platform, windows);
+        if (!target) return this.waitForWindow(call);
+      }
+      const { hasSound, voiceError } = await this.recorder.start(call, { source, target: target?.id, ...this.prefs });
+      Object.assign(call, { status: 'recording', recordedAt: new Date().toISOString(), bookmarks: [] }); delete call.error; delete call.retryAt; delete call.waiting; delete call.rest; this.syncShortcut();
       this.notify('Recording started', call.title, call.id);
       if (!hasSound) this.toast(process.platform === 'darwin' && call.capture === 'screen' ? 'Recording without sound. Allow BuildrCalls under System Settings, Privacy & Security, Screen & System Audio Recording.' : 'Recording without sound. This computer gave no sound to record.');
       if (voiceError) this.toast('Your microphone could not be used, so only the call is being recorded.');
@@ -236,14 +274,27 @@ class Service {
     } finally { this.starting.delete(call.id); }
     this.changed();
   }
-  // Records straight away: a call on the calendar, a pasted link, or just the screen.
-  async recordNow({ id, url, title, minutes = 60 }) {
+  // Only the call's own window is wanted, and it is not there yet: the person has still to join. Recording begins as
+  // soon as it opens. Until then nothing is recorded, because whatever else is on the screen is private.
+  waitForWindow(call) {
+    if (!call.waiting || call.status !== 'opening') { call.waiting ||= new Date().toISOString(); call.status = 'opening'; delete call.error; this.changed(); }
+    const since = Date.now() - Date.parse(call.waiting), asked = this.told.get('wait-' + call.id) || 0;
+    if (call.rest || since < 30000 || Date.now() - asked < 5 * 60000) return;
+    this.told.set('wait-' + call.id, Date.now());
+    this.notify('Waiting for you to join', `“${call.title}” has started. Recording begins when its window opens on this computer.`, call.id);
+  }
+  // Records straight away: a call on the calendar, a pasted link, the screen, or one window of another app. For a call
+  // that is waiting for its window, windowId picks the window and wholeScreen gives up on finding one.
+  async recordNow({ id, url, title, minutes = 60, windowId = '', wholeScreen = false }) {
     let call = id ? this.need(id) : null;
+    if (call && wholeScreen) call.windowOnly = false;
+    if (call && windowId) { call.windowOnly = true; call.capture = 'screen'; this.chosen.set(call.id, String(windowId)); }
     if (call && !WAITING.includes(call.status)) throw Error('This call has already been recorded.');
     const manual = !call;
     if (!call) {
       const link = url ? httpsLink(url) : '', known = identify(link);
       call = { id: randomUUID(), title: String(title || '').trim().slice(0, 100) || (link ? `${known.platform} call` : 'Screen recording'), platform: link ? known.platform : 'Screen', url: link, start: new Date().toISOString(), duration: Math.min(720, Math.max(1, Number(minutes) || 60)), capture: link ? known.capture : 'screen', status: link ? 'scheduled' : 'opening', manual: true };
+      if (windowId && !link) { call.windowOnly = true; this.chosen.set(call.id, String(windowId)); }
       this.data.calls.push(call);
     } else if (Date.parse(call.start) > Date.now()) call.start = new Date().toISOString();
     try { await this.record(call); } catch (error) { if (manual) { this.data.calls = this.data.calls.filter(c => c !== call); this.windows.close(call.id); this.changed(); } throw error; }
@@ -252,11 +303,14 @@ class Service {
   async stopped(id, { reason, error, bytes, heard }) {
     const call = this.call(id);
     if (!call) return;
-    call.status = 'saving'; this.changed();
+    call.status = 'saving'; this.soFar.delete(id); this.syncShortcut(); this.changed();
     if (['done', 'quiet'].includes(reason)) this.windows.close(id);
     // Something broke while the call is still on: save this part, then pick the call up again.
     if (error && !this.closing && Date.now() < endOf(call) - 60000 && !call.manual && (call.attempts || 0) < MAX_ATTEMPTS) this.data.calls.push({ ...template(call), id: randomUUID(), start: call.start, attempts: (call.attempts || 0) + 1, status: 'opening' });
-    const note = error ? `The recording stopped early: ${error}` : reason === 'disk' ? 'The recording stopped because the disk was nearly full.' : reason === 'quiet' ? 'Recording stopped by itself after 20 minutes of silence.' : reason === 'closed' && call.capture === 'screen' ? 'Your computer stopped sharing its screen, so the recording ended. If you did not do that, check nothing pressed “Stop sharing”.' : !heard && bytes ? 'No sound was heard in this recording.' : '';
+    // The call's window went, perhaps to be replaced by another when it moved to a new room. Watch for one until the
+    // call is due to end, without opening the link again.
+    if (reason === 'closed' && call.windowOnly && call.url && !this.closing && Date.now() < endOf(call) - 60000) this.data.calls.push({ ...template(call), id: randomUUID(), start: call.start, status: 'opening', rest: true, waiting: new Date().toISOString() });
+    const note = error ? `The recording stopped early: ${error}` : reason === 'disk' ? 'The recording stopped because the disk was nearly full.' : reason === 'quiet' ? 'Recording stopped by itself after 20 minutes of silence.' : reason === 'closed' && call.windowOnly ? 'The call’s window closed, so the recording ended.' : reason === 'closed' && call.capture === 'screen' ? 'Your computer stopped sharing its screen, so the recording ended. If you did not do that, check nothing pressed “Stop sharing”.' : !heard && bytes ? 'No sound was heard in this recording.' : '';
     await this.save(call, { note, status: error ? 'interrupted' : 'complete' });
   }
   async save(call, { note = '', status = 'interrupted' } = {}) {
@@ -271,6 +325,7 @@ class Service {
         note = [note, 'Your chosen folder was not available, so this was saved in ' + this.defaultFolder() + '.'].filter(Boolean).join(' ');
       }
       Object.assign(call, { file: done.file, slides: done.slides, seconds: done.seconds, bytes: done.bytes, status, error: note });
+      call.quiet = await quietParts(this.recorder.paths(call.id).sound).catch(() => undefined);
       this.notify('Recording saved', call.title, call.id);
       if (this.prefs.autoTranscribe && this.speech.ready() && !this.closing) this.transcribe(call.id).catch(e => { if (e.message !== 'Transcription stopped.') this.toast(`${call.title}: ${e.message}`); });
     } catch (error) { Object.assign(call, { status: 'failed', error: error.message }); this.notify('Recording failed', `${call.title}: ${error.message}`, call.id); }
@@ -280,6 +335,41 @@ class Service {
     const live = this.recorder.live.get(id), call = this.need(id);
     if (!live) throw Error('This call is not being recorded.');
     (call.bookmarks ||= []).push({ id: randomUUID(), at: Math.max(0, Math.round(live.seconds) - 5), label: String(label).trim().slice(0, 200) || 'Bookmark' }); this.changed();
+  }
+
+  // The shortcut only exists while something is recording, so it never gets in the way of another app's.
+  syncShortcut() {
+    const want = this.prefs.bookmarkKey && this.recorder.live.size > 0 && !this.closing;
+    if (want === this.shortcut) return;
+    if (want) { try { this.shortcut = globalShortcut.register(BOOKMARK_KEY, () => this.bookmarkAll()); } catch { this.shortcut = false; } }
+    else { globalShortcut.unregister(BOOKMARK_KEY); this.shortcut = false; }
+  }
+  bookmarkAll() {
+    const ids = [...this.recorder.live.values()].filter(l => !l.paused && !l.finishing && this.call(l.id)).map(l => l.id);
+    for (const id of ids) this.bookmark(id);
+    if (ids.length) this.notify('Bookmarked', ids.map(id => `${this.call(id).title}, ${transcript.clock(this.call(id).bookmarks.at(-1).at)}`).join('\n'), ids[0]);
+    return ids.length;
+  }
+  // Writes down what has been said so far in a call that is still recording. Each time, only the new part is listened
+  // to. The full transcript is made afresh when the call ends.
+  async catchUp({ id, token }) {
+    const call = this.need(id), live = this.recorder.live.get(id);
+    if (!live) throw Error('This call is not being recorded.');
+    if (!this.speech.ready()) throw Error('Download the speech model in Settings first.');
+    const before = this.soFar.get(id) || { upto: 0, segments: [] }, { sound } = this.recorder.paths(id), part = path.join(this.recorder.workDir, `${id}.sofar.wav`);
+    let now = before;
+    if (live.seconds - before.upto > 5) {
+      let length = 0;
+      try {
+        const heard = await this.transcriber.add(`${id}:live`, async () => { length = await copySoFar(sound, part, before.upto); return { file: part, model: this.speech.dir }; }, { first: true });
+        now = { upto: before.upto + length, segments: transcript.tidy([...before.segments, ...heard.segments.map(s => ({ ...s, start: s.start + before.upto, end: s.end + before.upto }))]) };
+        if (this.recorder.live.has(id)) this.soFar.set(id, now);
+      } catch (error) { throw this.recorder.live.has(id) ? error : Error('The call has ended. Its recording is being saved.'); }
+      finally { await fs.promises.rm(part, { force: true }); }
+    }
+    if (!now.segments.length) return { text: '', segments: [], upto: now.upto };
+    const text = this.key() ? (await ai.catchUp(this.claude(), { title: call.title, segments: now.segments, notes: call.notes }, t => this.send('answer', { token, text: t }))).text : '';
+    return { text, segments: now.segments, upto: now.upto };
   }
 
   // Proves that this computer can record, with a pretend call lasting a few seconds.
@@ -308,8 +398,65 @@ class Service {
   }
   async details(id) {
     const call = this.need(id);
-    if (!call.file) return { transcript: null, summary: null };
-    return { transcript: await this.readTranscript(call), summary: await transcript.readSummary(call.file) };
+    if (!call.file) return { transcript: null, summary: null, quiet: [], cut: null };
+    const words = await this.readTranscript(call);
+    // Recordings made before silence was measured: use the sound if it is still here, or else the gaps between words.
+    if (!call.quiet && this.recorder.hasSoundFile(id)) call.quiet = await quietParts(this.recorder.paths(id).sound).catch(() => undefined);
+    const quiet = call.quiet || (words?.segments.length ? trimming.gaps(words.segments, call.seconds || 0) : []);
+    return { transcript: words, summary: await transcript.readSummary(call.file), quiet, cut: this.canTrim(call) ? trimming.suggest(quiet, call.seconds) : null };
+  }
+  canTrim(call) { return Boolean(call.file && !call.added && !call.videoRemoved && call.seconds && /\.webm$/i.test(call.file)); }
+  // Keeps only the part between two times, and moves everything that points into the recording to match.
+  async trim(id, { from, to }) {
+    const call = this.recorded(id), range = { from: Math.max(0, Number(from) || 0), to: Math.min(call.seconds, Number(to) || call.seconds) };
+    if (!this.canTrim(call)) throw Error('Only recordings made by BuildrCalls can be trimmed.');
+    if (this.jobs[id] || this.transcriber.jobs.has(id)) throw Error('Wait until the transcript and write-up are finished, then trim.');
+    if (range.to - range.from < 5) throw Error('Keep at least five seconds.');
+    if (range.from < 1 && range.to > call.seconds - 1) throw Error('Choose a later start or an earlier end first.');
+    const { quiet } = await this.details(id), words = await this.readTranscript(call), summary = await transcript.readSummary(call.file);
+    this.jobs[id] = 'trim'; this.changed(false);
+    try {
+      const kept = await this.recorder.trim(id, call.file, range, f => this.binFile(f)), move = trimming.shift({ from: kept.from, to: kept.from + kept.seconds });
+      Object.assign(call, { seconds: kept.seconds, bytes: kept.bytes, trimmed: true, quiet: move.quiet(quiet), bookmarks: move.bookmarks(call.bookmarks || []), ...(call.actions ? { actions: move.actions(call.actions) } : {}) });
+      // The sound kept for transcribing is of the whole recording. It is read again from the video when needed.
+      await fs.promises.rm(this.recorder.paths(id).sound, { force: true });
+      if (words) { const value = { ...words, segments: move.segments(words.segments) }; await transcript.write(call.file, value); this.transcripts.set(id, value); }
+      if (summary) await transcript.writeSummary(call.file, move.summary(summary));
+      if (call.slides?.length) {
+        const dir = slidesPath(call.file), pairs = move.slides(call.slides), keep = new Set(pairs.map(p => p[0])), file = n => path.join(dir, `${n}.jpg`);
+        for (const s of call.slides) if (!keep.has(s)) await this.binFile(file(s)).catch(() => {});
+        for (const [a, b] of pairs) if (a !== b) await fs.promises.rename(file(a), file(b)).catch(() => {});
+        call.slides = pairs.map(p => p[1]);
+      }
+      return { seconds: kept.seconds };
+    } finally { delete this.jobs[id]; this.changed(); this.send('details', id); }
+  }
+  // Puts recordings that are in the folder but not in the library back, with their transcripts, write-ups and slides.
+  async findRecordings() {
+    const dir = this.folder(), known = new Set(this.data.calls.map(c => c.file)); let found = 0;
+    for (const name of await fs.promises.readdir(dir).catch(() => { throw Error('Your recordings folder is not available.'); })) {
+      const parts = SAVED_NAME.exec(name), file = path.join(dir, name);
+      if (!parts || known.has(file)) continue;
+      const stat = await fs.promises.stat(file), when = new Date(...parts.slice(1, 6).map((v, i) => Number(v) - (i === 1 ? 1 : 0))).toISOString(), seconds = await webmLength(file).catch(() => 0);
+      const words = await transcript.read(file).catch(() => null), summary = await transcript.readSummary(file).catch(() => null), slides = (await fs.promises.readdir(slidesPath(file)).catch(() => [])).filter(n => /^\d+\.jpg$/.test(n)).map(n => parseInt(n, 10)).sort((a, b) => a - b);
+      this.data.calls.push({ id: randomUUID(), title: parts[6].slice(0, 100), platform: 'Recording', url: '', start: when, recordedAt: when, duration: Math.max(1, Math.ceil(seconds / 60)), capture: 'window', status: 'complete', file, bytes: stat.size, slides, ...(seconds ? { seconds } : {}), ...(words ? { transcribed: true, words: words.segments.reduce((n, s) => n + s.text.split(' ').length, 0) } : {}), ...(summary ? { headline: summary.headline, actions: (summary.actions || []).map(a => ({ id: randomUUID(), done: false, ...a })) } : {}) });
+      found++;
+    }
+    if (found) this.changed();
+    return found;
+  }
+  backups() { return store.listBackups(this.file('calls.json')).map(b => ({ ...b, when: this.when(b.at) })); }
+  restoreBackup(name) {
+    const file = this.file('calls.json'), backup = upgrade(store.readBackup(file, name), this.data.timezone);
+    store.saveData(file, this.data); store.backUp(file, new Date(), { restoring: true });
+    for (const c of this.data.calls) if (c.status === 'opening') this.windows.close(c.id);
+    this.data = store.restored(this.data, backup); this.topUp(); this.changed();
+    return { calls: this.data.calls.filter(c => WAITING.includes(c.status)).length };
+  }
+  async copyWriteUp(id) {
+    const call = this.need(id), summary = call.file && await transcript.readSummary(call.file);
+    if (!summary) throw Error('This call has not been written up yet.');
+    clipboard.writeText(transcript.exportAs('plain', { call, date: this.when(call.recordedAt || call.start), segments: [], summary }));
   }
   async readTranscript(call) {
     if (!call.file) return null;
@@ -397,7 +544,7 @@ class Service {
     this.jobs[id] = 'summarise'; this.changed(false);
     try {
       const { actions, ...summary } = await ai.summarise(options, { call, date: this.when(call.recordedAt || call.start), length: call.seconds, segments: t.segments, notes: call.notes });
-      await transcript.writeSummary(call.file, { ...summary, at: new Date().toISOString() });
+      await transcript.writeSummary(call.file, { ...summary, actions, at: new Date().toISOString() });
       const done = new Set((call.actions || []).filter(a => a.done).map(a => a.text));
       call.actions = actions.map(a => ({ id: randomUUID(), ...a, done: done.has(a.text) })); call.headline = summary.headline;
       this.send('details', id);
@@ -456,7 +603,7 @@ class Service {
   }
 
   // ---- settings ----
-  setPref(key, value) { setPref(this.prefs, key, value); if (key === 'openAtLogin') this.applyLogin(); this.changed(); }
+  setPref(key, value) { setPref(this.prefs, key, value); if (key === 'openAtLogin') this.applyLogin(); if (key === 'bookmarkKey') this.syncShortcut(); this.changed(); }
   setZone(zone) { if (!isTimeZone(zone)) throw Error('Unknown time zone'); this.data.timezone = zone; this.changed(); }
   async chooseFolder() {
     const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { title: 'Choose where recordings are saved', properties: ['openDirectory', 'createDirectory'] });
@@ -465,7 +612,7 @@ class Service {
     this.prefs.recordingFolder = filePaths[0]; this.changed();
   }
   async close() {
-    this.closing = true; clearInterval(this.clock); clearInterval(this.meter); clearInterval(this.hourly);
+    this.closing = true; this.syncShortcut(); clearInterval(this.clock); clearInterval(this.meter); clearInterval(this.hourly);
     this.transcriber.stopAll(); this.speech.cancel();
     const ids = [...this.recorder.live.keys()];
     await Promise.all(ids.map(id => this.recorder.stop(id)));
@@ -480,6 +627,8 @@ class Service {
       invite: text => { const found = parseInvite(text, this.data.timezone); if (!found.url && !found.date) throw Error('No link or time was found in that text.'); return found; }, identify: url => identify(url), clash: c => conflict({ id: c.id, capture: c.capture, record: c.record, duration: Number(c.duration), start: toUtc(c.date, c.time, this.data.timezone, { strict: false }) }, this.data.calls)?.title || '',
       addFile: () => this.addFile(), addPaths: paths => this.addFiles([].concat(paths || []).slice(0, 100)), testRecording: o => this.testRecording(o), search: q => this.search(q), updateCall: (id, c) => this.updateCall(id, c || {}), exportCall: (id, f) => this.exportCall(id, f), showFile: id => shell.showItemInFolder(this.recorded(id).file), checkFile: id => { this.recorded(id); },
       transcribe: id => this.transcribe(id), cancelTranscribe: id => this.transcriber.cancel(id), downloadModel: () => this.downloadModel(), cancelDownload: () => this.speech.cancel(), removeModel: async () => { await this.speech.remove(); this.changed(); },
+      windows: () => this.listWindows(), trim: (id, o) => this.trim(id, o || {}), catchUp: o => this.catchUp(o || {}), cancelCatchUp: id => this.transcriber.cancel(`${id}:live`), copy: text => clipboard.writeText(String(text).slice(0, 200000)), copyWriteUp: id => this.copyWriteUp(id),
+      findRecordings: () => this.findRecordings(), backups: () => this.backups(), restoreBackup: name => this.restoreBackup(String(name)),
       setKey: k => this.setKey(k), summarise: id => this.summarise(id), ask: o => this.ask(o),
       addFeed: o => this.addFeed(o), refreshFeeds: () => this.refreshFeeds(), importCalendar: () => this.importCalendar(), removeFeed: id => this.removeFeed(id),
       setPref: (k, v) => this.setPref(k, v), setZone: z => this.setZone(z), chooseFolder: () => this.chooseFolder(), readProfile: () => attendee.readProfile(this.file('attendee-profile.json')), saveProfile: p => attendee.saveProfile(this.file('attendee-profile.json'), p),

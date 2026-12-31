@@ -34,6 +34,6 @@ function missingOccurrences(series, calls, now, newId) {
   }
   return created;
 }
-const TEMPLATE_FIELDS = ['title', 'platform', 'url', 'duration', 'capture', 'record'];
+const TEMPLATE_FIELDS = ['title', 'platform', 'url', 'duration', 'capture', 'windowOnly', 'record'];
 function template(source) { return Object.fromEntries(TEMPLATE_FIELDS.filter(k => source[k] !== undefined).map(k => [k, source[k]])); }
 module.exports = { REPEATS, missingOccurrences, template };
