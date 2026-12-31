@@ -33,6 +33,6 @@ test('data from version 0.1 is brought forward', () => {
 test('settings and forms are checked', () => {
   const { prefs } = fresh('UTC'); setPref(prefs, 'quality', 'small'); assert.equal(prefs.quality, 'small');
   for (const [k, v] of [['quality', 'huge'], ['keepAwake', 'yes'], ['recordingFolder', '/etc'], ['__proto__', {}], ['aiModel', 'other']]) assert.throws(() => setPref(prefs, k, v), undefined, k);
-  const form = { title: ' A ', url: 'https://zoom.us/j/1', duration: '60' }; assert.deepEqual(callFields(form), { title: 'A', url: 'https://zoom.us/j/1', platform: 'Zoom', duration: 60, capture: 'window', record: true });
+  const form = { title: ' A ', url: 'https://zoom.us/j/1', duration: '60' }; assert.deepEqual(callFields(form), { title: 'A', url: 'https://zoom.us/j/1', platform: 'Zoom', duration: 60, capture: 'window', windowOnly: false, record: true });
   for (const bad of [{ title: '' }, { url: 'zoom' }, { duration: 0 }, { duration: 'x' }]) assert.throws(() => callFields({ ...form, ...bad }));
 });

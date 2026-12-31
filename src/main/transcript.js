@@ -67,6 +67,10 @@ function exportAs(format, { call, date, segments, summary, notes, bookmarks = []
   if (format === 'vtt') return 'WEBVTT\n\n' + segments.map(s => `${stamp(s.start, '.')} --> ${stamp(s.end, '.')}\n${s.text}\n`).join('\n');
   const lines = paragraphs(segments).map(p => [clock(p.start), p.text]);
   if (format === 'txt') return `${call.title}\n${date}\n\n` + lines.map(([t, x]) => `[${t}] ${x}`).join('\n\n') + '\n';
+  if (format === 'plain') {
+    const block = (title, body) => body?.length ? `\n${title}\n${body.join('\n')}\n` : '';
+    return `${call.title}\n${date}\n\n${summary.headline}\n\n${summary.summary}\n` + block('Main points', summary.keyPoints.map(k => `• ${k.text}`)) + block('To do', (call.actions || []).map(a => `• ${a.text}${[a.owner, a.due].filter(Boolean).length ? ` (${[a.owner, a.due].filter(Boolean).join(', ')})` : ''}${a.done ? ', done' : ''}`));
+  }
   if (format !== 'md') throw Error('Unknown export format');
   const part = (title, body) => body && body.length ? `\n## ${title}\n\n${[].concat(body).join('\n')}\n` : '';
   return `# ${call.title}\n\n${date} · ${call.platform}\n`

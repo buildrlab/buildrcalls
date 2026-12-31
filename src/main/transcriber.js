@@ -8,11 +8,12 @@ class Transcriber {
   constructor({ onChange }) { this.queue = []; this.jobs = new Map(); this.onChange = onChange; this.child = null; }
   status() { return Object.fromEntries([...this.jobs].map(([id, j]) => [id, { waiting: j !== this.queue[0], progress: j.progress }])); }
   // prepare() returns { file, model } when the job's turn comes.
-  add(id, prepare) {
+  // first: someone is waiting to read this one, so it goes ahead of any others that have not started.
+  add(id, prepare, { first = false } = {}) {
     if (this.jobs.has(id)) return this.jobs.get(id).done;
     const job = { id, prepare, progress: 0 };
     job.done = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
-    this.jobs.set(id, job); this.queue.push(job);
+    this.jobs.set(id, job); if (first && this.queue.length) this.queue.splice(1, 0, job); else this.queue.push(job);
     if (this.queue.length === 1) this.next(); else this.onChange();
     return job.done;
   }

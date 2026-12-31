@@ -5,10 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { RATE, HEADER, header, finishWav } = require('./wav');
-const { finishWebm } = require('./webm');
+const { finishWebm, copyWebm } = require('./webm');
 const { shouldStop, hasEnded } = require('./schedule');
 const QUALITY = { small: { videoBits: 500000, frameRate: 10, maxHeight: 720 }, standard: { videoBits: 1200000, frameRate: 15, maxHeight: 1080 }, high: { videoBits: 3500000, frameRate: 30, maxHeight: 1080 } };
 const LOUD = 0.004, LOW_DISK = 500 << 20;
+// Minutes of hearing nothing at all after which the person is told, because the call is probably not being captured.
+const WARN_AFTER = [2, 5, 10, 20, 40];
 const RECORDER_PAGE = 'buildrcalls://app/recorder/recorder.html', RECORDER_PRELOAD = path.join(__dirname, '../preload/recorder.js');
 let sessions = 0;
 
@@ -48,14 +50,15 @@ class Recorder extends EventEmitter {
   paths(id) { return { video: path.join(this.workDir, id + '.webm'), sound: path.join(this.workDir, id + '.wav'), slides: path.join(this.workDir, id + '.slides') }; }
   recordingScreen() { return [...this.live.values()].some(l => l.capture === 'screen'); }
   status() {
-    return Object.fromEntries([...this.live.values()].filter(l => !l.finishing).map(l => [l.id, { seconds: l.seconds, level: l.level, paused: l.paused, hasSound: l.hasSound, heard: Boolean(l.lastSoundAt), quietFor: l.paused ? 0 : Math.round((Date.now() - (l.lastSoundAt || l.startedAt)) / 1000), bytes: l.bytes, plannedEnd: l.plannedEnd, capture: l.capture }]));
+    return Object.fromEntries([...this.live.values()].filter(l => !l.finishing).map(l => [l.id, { seconds: l.seconds, level: l.level, paused: l.paused, hasSound: l.hasSound, heard: Boolean(l.lastSoundAt), quietFor: l.paused ? 0 : Math.round((Date.now() - (l.lastSoundAt || l.startedAt)) / 1000), bytes: l.bytes, plannedEnd: l.plannedEnd, capture: l.capture, onlyWindow: l.onlyWindow }]));
   }
-  // source: the webContents of a call window, or null for the screen.
-  async start(call, { source, quality, microphone, playAloud = true, overrunMinutes, slides = false }) {
+  // source: the webContents of a call window, or null for the screen. target: the id of one other app's window, to
+  // record that and not the rest of the screen.
+  async start(call, { source, target = null, quality, microphone, playAloud = true, overrunMinutes, slides = false }) {
     if (this.live.has(call.id)) throw Error('This call is already being recorded.');
     if (!source && this.recordingScreen()) throw Error('Your screen is already being recorded for another call.');
     if (!source && process.platform === 'darwin' && ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))) throw Error('macOS is blocking screen recording. Allow BuildrCalls in System Settings, Privacy & Security, Screen & System Audio Recording, then reopen the app.');
-    const live = { id: call.id, capture: source ? 'window' : 'screen', startedAt: Date.now(), plannedEnd: Math.max(Date.parse(call.start) + call.duration * 60000, call.manual ? Date.now() + call.duration * 60000 : 0), overrunMinutes, seconds: 0, bytes: 0, level: 0, lastSoundAt: 0, paused: false, hasSound: true, tail: Promise.resolve() };
+    const live = { id: call.id, capture: source ? 'window' : 'screen', startedAt: Date.now(), plannedEnd: Math.max(Date.parse(call.start) + call.duration * 60000, call.manual ? Date.now() + call.duration * 60000 : 0), overrunMinutes, seconds: 0, bytes: 0, level: 0, lastSoundAt: 0, warnings: 0, onlyWindow: Boolean(target), paused: false, hasSound: true, tail: Promise.resolve() };
     this.live.set(call.id, live);
     try {
       await fs.promises.mkdir(this.workDir, { recursive: true });
@@ -68,8 +71,9 @@ class Recorder extends EventEmitter {
         own.setDisplayMediaRequestHandler(async (_request, done) => {
           try {
             if (source) { if (source.isDestroyed()) return done({}); return done({ video: source.mainFrame, audio: source.mainFrame, enableLocalEcho: playAloud }); }
-            const [screen] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-            done(screen ? { video: screen, audio: 'loopback' } : {});
+            const all = await desktopCapturer.getSources({ types: [target ? 'window' : 'screen'], thumbnailSize: { width: 0, height: 0 } }), screen = target ? all.find(s => s.id === target) : all[0];
+            // Linux has no way to give an app the computer's sound, and asking for it fails the whole recording.
+            done(screen ? { video: screen, ...(process.platform === 'linux' ? {} : { audio: 'loopback' }) } : {});
           } catch { done({}); }
         });
       });
@@ -79,7 +83,7 @@ class Recorder extends EventEmitter {
       await live.window.loadURL(RECORDER_PAGE);
       if (microphone && process.platform === 'darwin') await systemPreferences.askForMediaAccess('microphone');
       const options = { ...(QUALITY[quality] || QUALITY.standard), microphone: Boolean(microphone), slides: Boolean(slides) };
-      const started = await contents.executeJavaScript(`start(${JSON.stringify(options)})`, true).catch(error => { throw Error(source ? `The call window could not be recorded: ${error.message}` : 'Your screen could not be recorded. Check the screen recording permission.'); });
+      const started = await contents.executeJavaScript(`start(${JSON.stringify(options)})`, true).catch(error => { throw Error(source ? `The call window could not be recorded: ${error.message}` : target ? 'The call window could not be recorded. It may have just closed.' : 'Your screen could not be recorded. Check the screen recording permission.'); });
       live.hasSound = started.hasSound; live.startedAt = Date.now();
       live.timer = setInterval(() => this.tick(live), 5000);
       return { hasSound: started.hasSound, voiceError: started.voiceError };
@@ -115,7 +119,7 @@ class Recorder extends EventEmitter {
     if (!live.paused && shouldStop({ now, plannedEnd: live.plannedEnd, lastSoundAt: live.lastSoundAt, overrunMinutes: live.overrunMinutes })) return this.stop(live.id);
     if (!live.paused && hasEnded({ now, lastSoundAt: live.lastSoundAt })) return this.stop(live.id, { reason: 'quiet' });
     if (await this.diskSpace().catch(() => Infinity) < LOW_DISK) return this.stop(live.id, { reason: 'disk' });
-    if (!live.warned && !live.paused && !live.lastSoundAt && now - live.startedAt > 120000) { live.warned = true; this.emit('silent', live.id); }
+    if (!live.paused && !live.lastSoundAt && now - live.startedAt > WARN_AFTER[live.warnings] * 60000) this.emit('silent', live.id, WARN_AFTER[live.warnings++]);
   }
   async diskSpace() { const s = await fs.promises.statfs(this.workDir); return s.bavail * s.bsize; }
   async pause(id, paused) {
@@ -149,6 +153,17 @@ class Recorder extends EventEmitter {
     await fs.promises.rm(files.video, { force: true });
     const slides = await this.keepSlides(files.slides, slidesPath(file)).catch(() => []);
     return { file, slides, seconds, bytes: (await fs.promises.stat(file)).size };
+  }
+  // Replaces a finished recording with the part between two times. The new file is complete before the old one goes to
+  // the bin, and if the old one cannot go there it stays and nothing changes.
+  async trim(id, file, range, bin) {
+    const work = path.join(this.workDir, id + '.trim.webm'), beside = file.replace(/\.webm$/, '') + '.trimmed.tmp';
+    await fs.promises.mkdir(this.workDir, { recursive: true });
+    try {
+      const kept = await copyWebm(file, work, range);
+      await moveFile(work, beside); await bin(file); await fs.promises.rename(beside, file);
+      return { ...kept, bytes: (await fs.promises.stat(file)).size };
+    } finally { await fs.promises.rm(work, { force: true }); if (fs.existsSync(file)) await fs.promises.rm(beside, { force: true }); }
   }
   async keepSlides(from, to) {
     const names = (await fs.promises.readdir(from).catch(() => [])).filter(n => /^\d+\.jpg$/.test(n));

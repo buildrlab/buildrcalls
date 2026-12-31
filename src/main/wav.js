@@ -47,4 +47,29 @@ async function* pieces(file, target = 300, search = 20) {
     }
   } finally { await handle.close(); }
 }
-module.exports = { RATE, HEADER, header, finishWav, rms, pieces };
+// The stretches with nothing to hear, as [start, end] in seconds. `shortest` is how long one has to last to count.
+async function quietParts(file, { level = 0.004, shortest = 4 } = {}) {
+  const handle = await fs.promises.open(file, 'r'), step = BYTES_PER_SECOND / 4, chunk = Buffer.alloc(step * 240), parts = [];
+  try {
+    const total = Math.floor(((await handle.stat()).size - HEADER) / 2) * 2; let since = null;
+    const close = end => { if (since !== null && end - since >= shortest) parts.push([Math.round(since * 100) / 100, Math.round(end * 100) / 100]); since = null; };
+    for (let at = 0; at < total;) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, total - at), HEADER + at);
+      if (!bytesRead) break;
+      for (let p = 0; p < bytesRead; p += step) { const time = (at + p) / BYTES_PER_SECOND; if (rms(chunk.subarray(p, Math.min(bytesRead, p + step))) > level) close(time); else since ??= time; }
+      at += bytesRead;
+    }
+    close(total / BYTES_PER_SECOND); return parts;
+  } finally { await handle.close(); }
+}
+// Copies the sound recorded so far, from `from` seconds on, while more is still being written. Returns its length.
+async function copySoFar(file, target, from = 0) {
+  const input = await fs.promises.open(file, 'r'), output = await fs.promises.open(target, 'w');
+  try {
+    const start = HEADER + Math.floor(from * RATE) * 2, length = Math.max(0, Math.floor(((await input.stat()).size - start) / 2) * 2), buffer = Buffer.alloc(1 << 20);
+    await output.write(header(length));
+    for (let at = 0; at < length;) { const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, length - at), start + at); if (!bytesRead) break; await output.write(buffer, 0, bytesRead); at += bytesRead; }
+    return length / BYTES_PER_SECOND;
+  } finally { await input.close(); await output.close(); }
+}
+module.exports = { RATE, HEADER, header, finishWav, rms, pieces, quietParts, copySoFar };

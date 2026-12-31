@@ -1,8 +1,8 @@
-import { h, app, act, request, toast, dateKey, day, time } from '../ui.js';
+import { h, app, act, request, toast, confirmBox, dateKey, day, time } from '../ui.js';
 const pref = (key, label, note) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: app.state.prefs[key], data: { key: 'pref-' + key }, onchange: act(e => request('setPref', key, e.target.checked)) }), h('span', {}, h('strong', {}, label), note && h('small', {}, note)));
 const choice = (key, label, options, note) => h('label', { class: 'pick' }, h('span', {}, h('strong', {}, label), note && h('small', {}, note)), h('select', { value: String(app.state.prefs[key]), data: { key: 'pref-' + key }, onchange: act(e => request('setPref', key, typeof app.state.prefs[key] === 'number' ? Number(e.target.value) : e.target.value)) }, options.map(([v, t]) => h('option', { value: v }, t))));
 const section = (id, title, intro, ...body) => h('section', { id: 'settings-' + id }, h('h2', {}, title), intro && h('p', { class: 'muted' }, intro), h('div', { class: 'card settings' }, body));
-let profile = null, tested = '';
+let profile = null, tested = '', copies = null;
 
 export function settings(root, where) {
   const { state } = app, mac = state.platform === 'darwin';
@@ -23,6 +23,14 @@ export function settings(root, where) {
   const detail = (name, text, type = 'text') => h('label', {}, h('span', {}, text), h('input', { type, name, maxlength: 200, value: profile?.[name] || '', data: { key: 'me-' + name } }));
   const me = h('form', { onsubmit: async e => { e.preventDefault(); try { profile = await request('saveProfile', Object.fromEntries(new FormData(me))); toast('Saved on this computer.'); } catch (error) { toast(error.message, 'error'); } } }, h('div', { class: 'row' }, detail('firstName', 'First name'), detail('email', 'Email', 'email')), h('div', { class: 'row' }, detail('country', 'Country'), detail('region', 'State or region, if asked')), h('button', {}, 'Save details'));
 
+  const saved = h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Go back to an earlier day'), h('p', {}, !copies ? 'Looking…' : copies.length ? 'Brings back upcoming calls and calendars from that day. Anything recorded since stays, and so do your settings.' : 'The first backup is made as soon as you have a call in your calendar.')));
+  if (copies?.length) {
+    const which = h('select', { 'aria-label': 'Backup', data: { key: 'backup' } }, copies.map(b => h('option', { value: b.name }, `${day(b.at)}${b.beforeRestoring ? ', before going back' : ''}: ${b.calls} upcoming, ${b.recordings} recorded`)));
+    saved.append(h('div', { class: 'actions' }, which, h('button', { data: { key: 'restore' }, onclick: act(async () => {
+      if (!await confirmBox('Go back to that day?', 'Upcoming calls will be as they were then. Your calendar as it is now is kept as a backup too, so you can undo this.', [['Cancel', null], ['Go back', true, 'primary']])) return;
+      const { calls } = await request('restoreBackup', which.value); copies = null; settings(root); toast(`Done. You have ${calls} upcoming ${calls === 1 ? 'call' : 'calls'}.`);
+    }) }, 'Go back')));
+  }
   root.replaceChildren(h('header', {}, h('h1', {}, 'Settings'), h('p', {}, `BuildrCalls ${state.version}`, state.update && [' ', h('button', { class: 'link', onclick: act(() => request('openPage', 'releases')) }, `Version ${state.update} is out`)])),
     section('recording', 'Recording', '',
       h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Where recordings are saved'), h('p', { class: 'path' }, state.folder), h('p', {}, 'Choose a folder inside Google Drive for desktop to keep them in Drive as well.')), h('button', { onclick: act(() => request('chooseFolder')) }, 'Change')),
@@ -30,6 +38,7 @@ export function settings(root, where) {
       choice('leadMinutes', 'Open calls early by', [1, 2, 5, 10, 15].map(n => [n, `${n} min`])),
       choice('overrunMinutes', 'If a call runs over, keep recording for up to', [[0, 'Stop on time'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours']], 'It stops sooner once nobody has spoken for a minute and a half.'),
       pref('playAloud', 'Play calls aloud while they record', 'Turn off to record calls silently in the background.'), pref('microphone', 'Include my microphone', 'Adds your own voice to recordings.'), pref('slides', 'Keep a picture of each slide', 'Shown beside the recording and saved in a folder next to it.'),
+      pref('bookmarkKey', `Bookmark with ${mac ? 'Control + Option + M' : 'Ctrl + Alt + M'}`, 'Marks the moment from any app, but only while a call is recording.'),
       choice('keepVideoDays', 'Move old videos to the bin', [[0, 'Never'], [30, 'After 30 days'], [90, 'After 90 days'], [180, 'After 6 months'], [365, 'After a year']], 'Transcripts, write-ups and slides stay. Videos with no transcript are left alone.'),
       h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Test recording'), h('p', {}, tested || 'Records a pretend call for four seconds and checks the picture and sound.')), h('div', { class: 'actions' }, h('button', { data: { key: 'test' }, onclick: test(false) }, 'Test a call'), h('button', { data: { key: 'test-screen' }, onclick: test(true) }, 'Test my screen'))),
       mac && h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Screen recording permission'), h('p', {}, state.screenAccess === 'granted' ? 'Allowed.' : 'Only needed for calls that record your whole screen. After allowing it, quit and reopen BuildrCalls.')), h('button', { onclick: act(() => request('openScreenSettings')) }, 'Open settings'))),
@@ -44,9 +53,12 @@ export function settings(root, where) {
       h('form', { onsubmit: e => { e.preventDefault(); act(async () => found(await request('addFeed', { url: address.value, name: label.value })))({ currentTarget: e.submitter }); } }, h('strong', {}, 'Connect a calendar'), h('p', { class: 'muted small' }, 'In Google Calendar on the web: Settings, choose your calendar on the left, Integrate calendar, then copy “Secret address in iCal format”. Outlook: Settings, Shared calendars, Publish a calendar, then copy the ICS link.'), h('div', { class: 'inline' }, address, label, h('button', { class: 'primary' }, 'Connect'))),
       h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Import a calendar file'), h('p', {}, 'For a single invitation or an export, ending in .ics.')), h('button', { onclick: act(async () => found(await request('importCalendar'))) }, 'Choose file'))),
     section('details', 'Your details for webinars', 'Filled in for you on WebinarJam sign-up pages. You still tick any consent boxes and press enter yourself.', me),
+    section('backups', 'Backups', 'Your calendar and library are copied once a day, for two weeks, on this computer.', saved,
+      h('div', { class: 'item' }, h('div', {}, h('strong', {}, 'Find missing recordings'), h('p', {}, 'Looks in your recordings folder and puts back any that are not in your library, with their transcripts and write-ups.')), h('button', { data: { key: 'find' }, onclick: act(async () => { const n = await request('findRecordings'); toast(n ? `${n} ${n === 1 ? 'recording' : 'recordings'} put back in your library.` : 'Every recording in the folder is already in your library.'); }) }, 'Look'))),
     section('app', 'This app', '', h('label', { class: 'pick' }, h('span', {}, h('strong', {}, 'Time zone'), h('small', {}, 'Etc/GMT stays on GMT all year. Europe/Dublin follows Irish summer time.')), h('select', { value: state.timezone, data: { key: 'zone' }, onchange: act(e => request('setZone', e.target.value)) }, zones.map(z => h('option', { value: z }, z.replaceAll('_', ' '))))),
       state.platform !== 'linux' && pref('openAtLogin', 'Open when I sign in to this computer', 'So calls are not missed after a restart.'), pref('runInBackground', 'Keep running when the window is closed', mac ? 'It stays in the menu bar.' : 'It stays in the system tray.'),
       pref('keepAwake', 'Stop this computer sleeping when a call is due within 12 hours', 'Only while plugged in. A closed laptop lid still puts it to sleep.'), pref('notifications', 'Show notifications'), pref('checkUpdates', 'Tell me about new versions')));
   if (!profile) request('readProfile').then(p => { profile = p; for (const [k, v] of Object.entries(p)) { const input = me.elements[k]; if (input && !input.value) input.value = v; } }).catch(() => {});
+  const had = JSON.stringify(copies); request('backups').then(list => { if (JSON.stringify(list) === had) return; copies = list; if (saved.isConnected) settings(root); }).catch(() => {});
   if (where) document.getElementById('settings-' + where)?.scrollIntoView();
 }
